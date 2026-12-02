@@ -21,7 +21,7 @@ from app.ai.guard import allowed_numbers, check_email_note
 from app.ai.prompts import EMAIL_NOTE_SCHEMA, as_prompt, email_note_system
 from app.db.repository import Repository
 from app.domain.dedupe import is_mobile
-from app.domain.models import Property, Settings, short_term_proof
+from app.domain.models import PLATFORM_NAMES, Property, Settings, short_term_proof
 from app.services.messages import message_payload
 
 if TYPE_CHECKING:
@@ -31,6 +31,11 @@ log = logging.getLogger(__name__)
 
 EMAIL_PER_RUN = 10  # nuove email in coda per giro, al massimo
 QUEUE_DAYS = 2  # la coda tiene al massimo due giorni di invii
+
+
+def known_platforms(prop: Property) -> list[str]:
+    """Piattaforme di affitto breve su cui sappiamo che la struttura è pubblicata (Google Maps esclusa)."""
+    return [PLATFORM_NAMES.get(key, key) for key in sorted(prop.listing_urls) if key != "google_maps"]
 
 
 def clean_note(text: str) -> str:
@@ -44,10 +49,15 @@ class EmailQueueService:
 
     async def write_note(self, prop: Property) -> tuple[str, list[str]]:
         """Frase personalizzata e problemi rimasti. Con problemi la frase resta vuota."""
-        payload = message_payload(prop)
-        allowed = allowed_numbers(payload, prop.analysis or {})
+        platforms = known_platforms(prop)
+        payload = {**message_payload(prop), "piattaforme_affitto_breve_note": platforms, "cin_registrato": bool(prop.cin)}
+        allowed = allowed_numbers(message_payload(prop), prop.analysis or {})
         reviews_read = ((prop.analysis or {}).get("recensioni") or {}).get("lette")
-        rules = {"allowed": allowed, "reviews_read": reviews_read if isinstance(reviews_read, int) else None}
+        rules = {
+            "allowed": allowed,
+            "reviews_read": reviews_read if isinstance(reviews_read, int) else None,
+            "platforms": platforms,
+        }
         prompt = as_prompt("Struttura e analisi:", payload)
         system = email_note_system(prop.name)
         result = await self.ai.ask(

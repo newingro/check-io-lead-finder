@@ -147,7 +147,17 @@ EMAIL_NOTE_MAX = 320
 SENTENCE_END = re.compile(r"[.!?](?:\s|$)")
 
 
-def check_email_note(note: str, *, allowed: set[str], reviews_read: int | None = None) -> list[str]:
+FORMAL = re.compile(
+    r"\b(lei|la sua|il suo|le sue|i suoi|sua|suo|sue|suoi|le piacerebbe|aiutarla|affiancarla|contattarla|sentirla|"
+    r"siete|gestite|avete|vostr[aoie]|darvi|aiutarvi|vi piacerebbe)\b",
+    re.IGNORECASE,
+)
+NO_PORTALS = re.compile(r"\b(non|nessun\w*|senza)\b[^.]{0,60}\b(portal|piattaform)", re.IGNORECASE)
+
+
+def check_email_note(
+    note: str, *, allowed: set[str], reviews_read: int | None = None, platforms: list[str] | None = None
+) -> list[str]:
     """La frase personalizzata dell'email (dopo «Ho trovato … tra gli annunci pubblici online.»)."""
     text = " ".join(note.split())
     lower = text.lower()
@@ -173,6 +183,10 @@ def check_email_note(note: str, *, allowed: set[str], reviews_read: int | None =
             problems.append(f"Nota email: frase vietata «{word}»")
     if reviews_read == 0 and READ_REVIEWS.search(text):
         problems.append("Nota email: nessuna recensione letta: non dire di averle lette")
+    if FORMAL.search(text):
+        problems.append("Nota email: dai del tu come il resto dell'email (niente lei, niente voi)")
+    if platforms and NO_PORTALS.search(text):
+        problems.append(f"Nota email: la struttura è già su {', '.join(platforms)}: non dire che non è sui portali")
     unknown = sorted(n for n in _numbers(text) if n not in allowed)
     if unknown:
         problems.append(f"Nota email: numeri non presenti nei dati ({', '.join(unknown)})")

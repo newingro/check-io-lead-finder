@@ -264,8 +264,11 @@ ci sono recensioni lette, i segnali della struttura (poche recensioni, nessun si
 Chiudi collegandoti in modo naturale all'aiuto che possiamo dare, senza elencare servizi.
 
 Regole (obbligatorie):
-- Dai del "tu", con un tono gentile e rispettoso: mai criticare il proprietario, mai toni allarmistici, mai citare
-  frasi o nomi di ospiti. Un voto basso è un punto da cui partire, non una critica.
+- Dai del "tu" come il resto dell'email (tu, ti, tuo, tua): mai del "lei" (la sua, le piacerebbe, aiutarla) e mai
+  del "voi" (siete, gestite, vostro). Tono gentile e rispettoso: mai criticare il proprietario, mai toni allarmistici,
+  mai citare frasi o nomi di ospiti. Un voto basso è un punto da cui partire, non una critica.
+- piattaforme_affitto_breve_note dice dove sappiamo già che la struttura è pubblicata (e cin_registrato se ha il
+  CIN): se l'elenco non è vuoto non dire che non è sui portali.
 - Al massimo 2 frasi e 300 caratteri in tutto. Niente saluti, firma, elenchi o a capo.
 - Usa solo numeri presenti nei dati (voto, numero di recensioni, conteggi dei temi): niente percentuali, prezzi,
   guadagni o promesse.

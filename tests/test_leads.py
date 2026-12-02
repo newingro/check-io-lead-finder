@@ -1342,6 +1342,8 @@ async def test_email_senza_cellulare_analizzata_e_messa_in_coda():
     assert any(e["event_type"] == "email_in_coda" for e in repo.events)
     note_request = next(r for r in fake.requests if "nota" in r["output_config"]["format"]["schema"]["properties"])
     assert "Ho trovato Casa Fisso tra gli annunci pubblici online." in note_request["system"]
+    note_prompt = note_request["messages"][0]["content"]
+    assert '"piattaforme_affitto_breve_note": [\n    "Airbnb"\n  ]' in note_prompt and '"cin_registrato": false' in note_prompt
     assert "Email pronte da inviare dal gestionale: 1" in notifier.summaries[0]
 
 
@@ -1410,3 +1412,15 @@ def test_controlli_della_nota_email():
     assert check_email_note("", allowed=allowed) == ["Nota email: vuota"]
     assert check_email_note("Uno. Due. Tre.", allowed=allowed) == ["Nota email: al massimo 2 frasi"]
     assert check_email_note("Ho letto le tue recensioni.", allowed=allowed, reviews_read=0)
+    # come il resto dell'email: del tu, mai lei o voi
+    lei = "Le piacerebbe far conoscere la struttura a più ospiti? Potremmo aiutarla a farlo."
+    voi = "Mi piacerebbe capire su quali piattaforme siete presenti e come gestite gli ospiti."
+    assert check_email_note(lei, allowed=allowed) == ["Nota email: dai del tu come il resto dell'email (niente lei, niente voi)"]
+    assert check_email_note(voi, allowed=allowed) == ["Nota email: dai del tu come il resto dell'email (niente lei, niente voi)"]
+    assert check_email_note("Ti piacerebbe farti trovare da più ospiti? Possiamo aiutarti.", allowed=allowed) == []
+    # se sappiamo che è già su una piattaforma non si dice il contrario
+    portali = "Dal tuo sito non risultano portali di affitto breve collegati."
+    assert check_email_note(portali, allowed=allowed) == []
+    assert check_email_note(portali, allowed=allowed, platforms=["Airbnb"]) == [
+        "Nota email: la struttura è già su Airbnb: non dire che non è sui portali"
+    ]
