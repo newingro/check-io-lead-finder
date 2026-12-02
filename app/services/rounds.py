@@ -6,7 +6,8 @@
 4. Schede: le migliori (punteggio ≥ minimo) vanno a chi è di turno, con i messaggi pronti.
    Se la scheda singola di Google manda le recensioni (lo dicono le ultime letture), prima di
    mandarle si leggono le recensioni delle candidate e si rifà l'analisi: una richiesta ciascuna.
-5. Riepilogo al titolare, con la spesa del giro e del mese.
+5. Email: le strutture senza cellulare ma con email vanno in coda nel gestionale (app/services/emails.py).
+6. Riepilogo al titolare, con la spesa del giro e del mese.
 
 Tetti di spesa: prima di ogni ricerca e di ogni chiamata AI si controlla la spesa del mese.
 """
@@ -32,6 +33,7 @@ from app.domain.shifts import on_shift
 from app.integrations.google_places import MAX_PAGES, FoundPlace, PlacesClient, PlacesError
 from app.integrations.website import check_website
 from app.services.analysis import AnalysisService
+from app.services.emails import EmailQueueService
 from app.services.messages import MessageService
 from app.services.radar import RadarService
 
@@ -77,6 +79,7 @@ class RoundReport:
     details_requests: int = 0
     details_reviews: int = 0
     reanalyzed: int = 0
+    emails_queued: int = 0
     notes: list[str] = field(default_factory=list)
 
 
@@ -145,6 +148,8 @@ def format_report(r: RoundReport, timezone: ZoneInfo) -> str:
         )
     lines.append(f"🧠 Analizzate {r.analyzed} · scartate {r.discarded}" + (f" · errori {r.ai_errors}" if r.ai_errors else ""))
     lines.append(f"📨 Schede inviate {r.proposed}" + (f" · in attesa di qualcuno di turno {r.waiting}" if r.waiting else ""))
+    if r.emails_queued:
+        lines.append(f"✉️ Email pronte da inviare dal gestionale: {r.emails_queued}")
     lines.append(f"💶 Spesa del giro: ricerche {euro(r.search_cost)} · AI {euro(r.ai_cost)}")
     lines.append(
         f"   Mese: ricerche {euro(r.month_search)} su {euro(r.search_budget)} · AI {euro(r.month_ai)} su {euro(r.ai_budget)}"
@@ -188,12 +193,14 @@ class RoundService:
         timezone: ZoneInfo,
         clock: Callable[[], datetime] | None = None,
         pages_per_search: int = PAGES_PER_SEARCH,
+        emails: EmailQueueService | None = None,
     ) -> None:
         self.repo = repo
         self.radar = radar
         self.notifier = notifier
         self.analysis = analysis
         self.messages = messages
+        self.emails = emails
         self.places = places
         self.http = http
         self.price = search_price_usd_per_1000
@@ -361,6 +368,10 @@ class RoundService:
                 report, settings.min_score, settings.cards_per_run, state.mode, now,
                 budget=budget if details_ok else None,
             )
+
+        # 5. Email in coda per il gestionale (strutture senza cellulare)
+        if self.emails is not None:
+            await self.emails.fill(report, settings, now)
 
         _, month_ai = await self.repo.month_costs(since)
         report.month_search = budget.month_search

@@ -19,6 +19,7 @@ from app.domain.models import LeadFinder
 from app.integrations.google_places import PlacesClient
 from app.services.analysis import AnalysisService
 from app.services.control import ControlService
+from app.services.emails import EmailQueueService
 from app.services.linking import LinkingService
 from app.services.messages import MessageService
 from app.services.pasted import PastedListingService
@@ -77,6 +78,7 @@ def build_lead_services(app: Application, config: Config, repo: PostgresReposito
     http = httpx.AsyncClient(timeout=15, follow_redirects=True, max_redirects=3)
     places = PlacesClient(config.google_maps_api_key, http) if config.google_maps_api_key else None
     analysis = messages = anthropic_client = None
+    emails = None
     if config.anthropic_api_key:
         from anthropic import AsyncAnthropic
 
@@ -86,6 +88,7 @@ def build_lead_services(app: Application, config: Config, repo: PostgresReposito
         )
         analysis = AnalysisService(repo, ai)
         messages = MessageService(repo, ai)
+        emails = EmailQueueService(repo, ai)
     rounds = RoundService(
         repo,
         RadarService(repo),
@@ -97,6 +100,7 @@ def build_lead_services(app: Application, config: Config, repo: PostgresReposito
         search_price_usd_per_1000=config.google_search_usd_per_1000,
         eur_per_usd=config.eur_per_usd,
         timezone=config.timezone,
+        emails=emails,
     )
     log.info(
         "Ricerca Google: %s · prezzo: %s · analisi AI: %s (%s)",

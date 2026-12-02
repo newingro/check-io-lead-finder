@@ -17,6 +17,11 @@ function redirect(request: NextRequest, pathname: string, response: NextResponse
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
 
+  // Link di disiscrizione nelle email: pubblici, chi riceve non ha un account.
+  if (path.startsWith("/disiscrizione/") || path.startsWith("/api/disiscrizione/")) {
+    return NextResponse.next();
+  }
+
   if (process.env.ADMIN_PREVIEW === "1" && process.env.VERCEL_ENV !== "production" && path.startsWith("/anteprima")) {
     return NextResponse.next();
   }

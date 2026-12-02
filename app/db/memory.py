@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from app.domain.dedupe import Candidate, normalize_email, normalize_phone
-from app.domain.models import OPEN_STATUSES, ROLE_OWNER, LeadFinder, Property, Settings, State
+from app.domain.dedupe import Candidate, is_mobile, normalize_email, normalize_phone
+from app.domain.models import CONTACTED_STATUSES, OPEN_STATUSES, ROLE_OWNER, LeadFinder, Property, Settings, State
 from app.domain.radar import CellMemory
 
 from .repository import AlreadyLinkedError, CodeAlreadyUsedError, LinkTarget
@@ -50,6 +50,7 @@ class InMemoryRepository:
         self.fingerprints: dict[tuple[str, str], str | None] = {}
         self.properties: dict[str, dict[str, Any]] = {}
         self.opt_out: list[tuple[str | None, str | None]] = []
+        self.email_sends: list[dict[str, Any]] = []
         self.events: list[dict[str, Any]] = []
         self.search_runs: dict[str, dict[str, Any]] = {}
         self.ai_usage: list[dict[str, Any]] = []
@@ -275,9 +276,39 @@ class InMemoryRepository:
         rows = [
             r for r in self.properties.values()
             if r.get("status") == "analizzato" and not r.get("assigned_to") and (r.get("score") or 0) >= min_score
+            and is_mobile(r.get("phone_normalized"))
         ]
         rows.sort(key=lambda r: -(r.get("score") or 0))
         return [self._property(r) for r in rows[:limit]]
+
+    # Email di primo contatto
+    async def email_candidates(self, min_score: int, limit: int) -> list[Property]:
+        opted = {e for _, e in self.opt_out if e}
+        queued = {e["email_normalized"] for e in self.email_sends}
+        taken = {
+            r.get("email_normalized") for r in self.properties.values()
+            if r.get("status") in CONTACTED_STATUSES and r.get("email_normalized")
+        }
+        rows = [
+            r for r in self.properties.values()
+            if r.get("status") == "analizzato" and not r.get("assigned_to") and (r.get("score") or 0) >= min_score
+            and r.get("email_normalized") and not is_mobile(r.get("phone_normalized"))
+            and r["email_normalized"] not in opted | queued | taken
+        ]
+        rows.sort(key=lambda r: -(r.get("score") or 0))
+        return [self._property(r) for r in rows[:limit]]
+
+    async def email_queue_size(self) -> int:
+        return sum(1 for e in self.email_sends if e["status"] in ("in_coda", "errore"))
+
+    async def queue_email(self, property_id: str, to_email: str, email_normalized: str, property_name: str, note: str) -> bool:
+        if any(e["email_normalized"] == email_normalized for e in self.email_sends):
+            return False
+        self.email_sends.append({
+            "property_id": property_id, "property_name": property_name, "to_email": to_email,
+            "email_normalized": email_normalized, "note": note, "status": "in_coda",
+        })
+        return True
 
     async def open_assignments(self) -> dict[str, int]:
         counts: dict[str, int] = {}

@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from app.ai.client import AIError, BudgetExceeded, ClaudeJSON, cost_eur
-from app.ai.guard import allowed_numbers, check_messages
+from app.ai.guard import allowed_numbers, check_email_note, check_messages
 from app.ai.prompts import ANALYSIS_SCHEMA, MESSAGE_SCHEMA, analysis_system, message_system
 from app.bot import cards, handlers, leads
 from app.config import Config, ConfigError
@@ -26,6 +26,7 @@ from app.domain.shifts import on_shift
 from app.integrations.google_places import PlacesClient, PlacesError, SearchResult, parse_place
 from app.integrations.website import check_website, safe_url
 from app.services.analysis import AnalysisService
+from app.services.emails import EmailQueueService
 from app.services.messages import MessageService
 from app.services.radar import RadarService
 from app.services.rounds import RoundService, contactable
@@ -35,6 +36,7 @@ from .fakes import FakeMessage, World
 NOW = datetime(2026, 11, 24, 10, 0, tzinfo=UTC)
 ABETONE = (44.1425, 10.6633)
 SENDER = "Matteo D'Amico"
+GOOD_NOTE = "Ha un voto di 4.2 su 37 recensioni pubbliche: una buona base da cui partire per farla scegliere a più ospiti."
 ALL_DAY = {d: [["00:00", "23:59"]] for d in ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]}
 
 
@@ -135,8 +137,9 @@ class FakeAnthropic:
     """Finto client Claude: risponde secondo lo schema richiesto e registra le richieste."""
 
     def __init__(self, analysis: dict | None = None, messages: list[dict] | None = None, stop_reason: str = "end_turn",
-                 extraction: dict | None = None):
+                 extraction: dict | None = None, notes: list[str] | None = None):
         self.analysis = analysis or analysis_data()
+        self.notes = list(notes or [])
         self.extraction = extraction or {"nome": "Baita", "comune": "Abetone", "indirizzo": "", "provincia": "PT"}
         self.messages_queue = list(messages or [])
         self.stop_reason = stop_reason
@@ -150,6 +153,8 @@ class FakeAnthropic:
             data = self.analysis
         elif "comune" in schema["properties"]:
             data = self.extraction
+        elif "nota" in schema["properties"]:
+            data = {"nota": self.notes.pop(0) if self.notes else GOOD_NOTE, "dettaglio_usato": "voto 4.2, 37 recensioni"}
         else:
             data = self.messages_queue.pop(0) if self.messages_queue else good_messages()
         return SimpleNamespace(
@@ -216,16 +221,18 @@ async def make_repo(**settings: Any) -> tuple[InMemoryRepository, Any]:
     return repo, member
 
 
-def make_round(repo, places, anthropic=None, price: Decimal | None = Decimal("40"), notifier=None, pages_per_search=1):
+def make_round(repo, places, anthropic=None, price: Decimal | None = Decimal("40"), notifier=None, pages_per_search=1,
+               emails: bool = False):
     notifier = notifier or FakeNotifier()
-    analysis = messages = None
+    analysis = messages = email_queue = None
     if anthropic is not None:
         ai = ClaudeJSON(repo, anthropic, model="claude-opus-5-5", effort="medium", eur_per_usd=Decimal(1), clock=lambda: NOW)
         analysis, messages = AnalysisService(repo, ai), MessageService(repo, ai)
+        email_queue = EmailQueueService(repo, ai) if emails else None
     service = RoundService(
         repo, RadarService(repo), notifier, analysis=analysis, messages=messages, places=places, http=None,
         search_price_usd_per_1000=price, eur_per_usd=Decimal(1), timezone=__import__("zoneinfo").ZoneInfo("Europe/Rome"),
-        clock=lambda: NOW, pages_per_search=pages_per_search,
+        clock=lambda: NOW, pages_per_search=pages_per_search, emails=email_queue,
     )
     return service, notifier
 
@@ -1306,3 +1313,100 @@ async def test_analizza_da_telegram_prepara_la_scheda_con_whatsapp():
     assert prop["status"] == "proposto" and prop["listing_urls"]["airbnb"] == "https://www.airbnb.it/rooms/555"
     card = world.bot.sent[-1][1]
     assert "📱" in card and "Airbnb" in card and "Messaggio WhatsApp" in card
+
+
+# ── Email di primo contatto (coda per il gestionale) ─────────
+async def _email_property(repo, name: str, email: str, phone: str | None = "+39 0573 123456", pid: str = "ge1",
+                          listing: bool = True) -> str:
+    from app.domain.dedupe import Candidate, fingerprints
+
+    candidate = Candidate(name=name, address=f"Via {name} 1, Abetone", google_place_id=pid, phone=phone, email=email,
+                          ratings={"google": {"voto": 4.2, "recensioni": 37}},
+                          listing_urls={"airbnb": f"https://www.airbnb.it/rooms/{pid}"} if listing else {})
+    return await repo.insert_property(candidate, fingerprints(candidate), cell="980_170", provincia="047",
+                                      zone="Pistoia", query="b&b")
+
+
+async def test_email_senza_cellulare_analizzata_e_messa_in_coda():
+    repo, _ = await make_repo()
+    pid = await _email_property(repo, "Casa Fisso", "Info@CasaFisso.it")
+    fake = FakeAnthropic()
+    service, notifier = make_round(repo, FakePlaces([]), fake, emails=True)
+    report = await service.run("prova")
+    assert report.analyzed == 1 and report.proposed == 0 and report.emails_queued == 1
+    assert notifier.cards == []  # niente scheda Telegram: non ha il cellulare
+    [queued] = repo.email_sends
+    assert queued["email_normalized"] == "info@casafisso.it" and queued["note"] == GOOD_NOTE
+    prop = await repo.get_property(pid)
+    assert prop.status == "proposto" and prop.channel == "email"
+    assert any(e["event_type"] == "email_in_coda" for e in repo.events)
+    note_request = next(r for r in fake.requests if "nota" in r["output_config"]["format"]["schema"]["properties"])
+    assert "Ho trovato Casa Fisso tra gli annunci pubblici online." in note_request["system"]
+    assert "Email pronte da inviare dal gestionale: 1" in notifier.summaries[0]
+
+
+async def test_email_solo_fisso_senza_email_scartata_senza_spendere():
+    repo, _ = await make_repo()
+    fake = FakeAnthropic()
+    ai = ClaudeJSON(repo, fake, model="claude-opus-5-5", effort="medium", eur_per_usd=Decimal(1), clock=lambda: NOW)
+    prop = await _new_property(repo, phone="+39 0573 123456")
+    result = await AnalysisService(repo, ai).analyze(prop, [])
+    assert result.discard_reason == "senza_cellulare" and fake.requests == []
+    pid = await _email_property(repo, "Casa Mail", "casa@mail.it", phone=None, pid="ge2")
+    result = await AnalysisService(repo, ai).analyze(await repo.get_property(pid), [])
+    assert result.status == "analizzato" and len(fake.requests) == 1
+
+
+async def test_email_doppioni_esclusi_e_cellulare_su_whatsapp():
+    repo, _ = await make_repo()
+    await _email_property(repo, "Casa Uno", "stessa@mail.it", pid="ge1")
+    await _email_property(repo, "Casa Due", "stessa@mail.it", pid="ge2")  # stessa email: una sola in coda
+    await _email_property(repo, "Casa No", "no@mail.it", pid="ge3")
+    await repo.add_opt_out(None, "no@mail.it", "prova", None)  # ha chiesto di non essere contattata
+    await _email_property(repo, "Casa Mobile", "mobile@mail.it", phone="+39 333 765 4321", pid="ge4")
+    await _email_property(repo, "Casa Senza Annunci", "vuota@mail.it", pid="ge5", listing=False)
+    service, notifier = make_round(repo, FakePlaces([]), FakeAnthropic(), emails=True)
+    report = await service.run("prova")
+    assert [e["email_normalized"] for e in repo.email_sends] == ["stessa@mail.it"]
+    assert report.emails_queued == 1 and report.proposed == 1  # Casa Mobile va su WhatsApp
+    assert [p.name for _, p in notifier.cards] == ["Casa Mobile"]
+    # secondo giro: nessun nuovo invio per gli stessi indirizzi
+    report2 = await service.run("prova")
+    assert report2.emails_queued == 0 and len(repo.email_sends) == 1
+
+
+async def test_email_limite_zero_e_coda_piena():
+    repo, _ = await make_repo(email_daily_limit=0)
+    await _email_property(repo, "Casa Uno", "uno@mail.it")
+    service, _ = make_round(repo, FakePlaces([]), FakeAnthropic(), emails=True)
+    assert (await service.run("prova")).emails_queued == 0
+    repo.change_settings(email_daily_limit=1)
+    repo.email_sends += [{"email_normalized": "a@x.it", "status": "in_coda"}, {"email_normalized": "b@x.it", "status": "in_coda"}]
+    assert (await service.run("prova")).emails_queued == 0  # già due giorni di invii in attesa
+    repo.email_sends = repo.email_sends[:1]
+    assert (await service.run("prova")).emails_queued == 1
+
+
+async def test_email_nota_che_non_rispetta_le_regole_resta_vuota():
+    repo, _ = await make_repo()
+    await _email_property(repo, "Casa Fisso", "info@casafisso.it")
+    bad = "Su Google Maps ha 4.2: con noi guadagni il 30% in più, garantito!"
+    fake = FakeAnthropic(notes=[bad, bad])
+    service, _ = make_round(repo, FakePlaces([]), fake, emails=True)
+    await service.run("prova")
+    [queued] = repo.email_sends
+    assert queued["note"] == ""
+    event = next(e for e in repo.events if e["event_type"] == "email_in_coda")
+    assert event["details"]["nota_scartata"]
+    assert sum("nota" in r["output_config"]["format"]["schema"]["properties"] for r in fake.requests) == 2
+
+
+def test_controlli_della_nota_email():
+    allowed = allowed_numbers({"voto": 4.2, "recensioni": 37})
+    assert check_email_note(GOOD_NOTE, allowed=allowed) == []
+    problems = check_email_note("Su Google Maps hai 3.1 e le pulizie vanno migliorate, ti garantiamo il 30%.", allowed=allowed)
+    text = " ".join(problems)
+    assert "Google" in text and "pulizie" in text and "percentuali" in text and "garanzie" in text and "3.1" in text
+    assert check_email_note("", allowed=allowed) == ["Nota email: vuota"]
+    assert check_email_note("Uno. Due. Tre.", allowed=allowed) == ["Nota email: al massimo 2 frasi"]
+    assert check_email_note("Ho letto le tue recensioni.", allowed=allowed, reviews_read=0)

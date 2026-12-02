@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from app.domain.dedupe import Candidate, normalize_email, normalize_phone
-from app.domain.models import OPEN_STATUSES, LeadFinder, Property, Settings, State
+from app.domain.models import CONTACTED_STATUSES, OPEN_STATUSES, LeadFinder, Property, Settings, State
 from app.domain.radar import CellMemory
 
 from .repository import AlreadyLinkedError, CodeAlreadyUsedError, LinkTarget
@@ -179,7 +179,7 @@ class PostgresRepository:
                 "select zones, property_types, search_queries, min_score, cards_per_run, run_times, run_days, "
                 "followup_days, max_followups, archive_after_days, max_call_attempts, call_retry_minutes, "
                 "monthly_ai_budget_eur, monthly_search_budget_eur, data_retention_months, version, updated_by, "
-                "updated_at, searches_per_run, google_monthly_requests from finder_settings where id = 1"
+                "updated_at, searches_per_run, google_monthly_requests, email_daily_limit from finder_settings where id = 1"
             )
             row = await cur.fetchone()
         return Settings(**row)
@@ -416,11 +416,45 @@ class PostgresRepository:
         async with self.pool.connection() as conn:
             cur = await conn.execute(
                 f"select {PROPERTY_COLUMNS} from properties where status = 'analizzato' and assigned_to is null "
-                "and archived_at is null and score >= %s order by score desc, created_at limit %s",
+                "and archived_at is null and score >= %s and phone_normalized like '+393%%' "
+                "order by score desc, created_at limit %s",
                 (min_score, limit),
             )
             rows = await cur.fetchall()
         return [Property(**row) for row in rows]
+
+    # ── Email di primo contatto ─────────────────────────────
+    async def email_candidates(self, min_score: int, limit: int) -> list[Property]:
+        """Analizzate, senza cellulare, con email mai contattata né esclusa (anche da altre strutture)."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                f"select {PROPERTY_COLUMNS} from properties p where p.status = 'analizzato' and p.assigned_to is null "
+                "and p.archived_at is null and p.score >= %s and p.email_normalized is not null "
+                "and coalesce(p.phone_normalized, '') not like '+393%%' "
+                "and not exists (select 1 from email_sends e where e.email_normalized = p.email_normalized) "
+                "and not exists (select 1 from opt_out o where o.email_normalized = p.email_normalized) "
+                "and not exists (select 1 from properties q where q.email_normalized = p.email_normalized "
+                "  and q.id <> p.id and q.status = any(%s)) "
+                "order by p.score desc, p.created_at limit %s",
+                (min_score, list(CONTACTED_STATUSES), limit),
+            )
+            rows = await cur.fetchall()
+        return [Property(**row) for row in rows]
+
+    async def email_queue_size(self) -> int:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("select count(*) as n from email_sends where status in ('in_coda', 'errore')")
+            row = await cur.fetchone()
+        return int(row["n"])
+
+    async def queue_email(self, property_id: str, to_email: str, email_normalized: str, property_name: str, note: str) -> bool:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "insert into email_sends (property_id, property_name, to_email, email_normalized, note) "
+                "values (%s, %s, %s, %s, %s) on conflict (email_normalized) do nothing returning id",
+                (property_id, property_name[:200], to_email[:320], email_normalized, note[:600]),
+            )
+            return await cur.fetchone() is not None
 
     async def open_assignments(self) -> dict[str, int]:
         async with self.pool.connection() as conn:

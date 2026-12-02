@@ -8,8 +8,10 @@ import { MemoryView } from "@/components/memoria/MemoryView";
 import { PropertyView } from "@/components/memoria/PropertyView";
 import { ReleaseForm } from "@/components/memoria/ReleaseForm";
 import { ZonesEditor } from "@/components/zones/ZonesEditor";
+import { EmailQueue } from "@/components/email/EmailQueue";
 import {
   assertPreview,
+  previewEmailQueue,
   previewEvents,
   previewMemory,
   previewProperties,
@@ -76,6 +78,13 @@ export default async function PreviewPage({ params }: { params: Promise<{ pagina
         <SettingsForm settings={previewSettings} canEdit={isOwner} />
       </>
     );
+  } else if (base === "email") {
+    content = (
+      <>
+        <PageHeader title="Email" description="Primo contatto alle strutture con email e senza cellulare trovate dal radar." />
+        <EmailQueue items={previewEmailQueue} canSend />
+      </>
+    );
   } else if (base === "team") {
     content = (
       <>
@@ -86,5 +95,5 @@ export default async function PreviewPage({ params }: { params: Promise<{ pagina
   } else {
     notFound();
   }
-  return <Shell name={isOwner ? "Matteo D'Amico" : "Commerciale di prova"} role={isOwner ? "Titolare" : "Commerciale"}>{content}</Shell>;
+  return <Shell name={isOwner ? "Matteo D'Amico" : "Commerciale di prova"} role={isOwner ? "Titolare" : "Commerciale"} isOwner={isOwner}>{content}</Shell>;
 }

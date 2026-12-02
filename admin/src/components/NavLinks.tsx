@@ -2,24 +2,25 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Gauge, History, Radar, Settings, User, Users } from "lucide-react";
+import { Gauge, History, Mail, Radar, Settings, User, Users } from "lucide-react";
 import { cn } from "./ui";
 
 const LINKS = [
-  { href: "/", label: "Panoramica", icon: Gauge },
+  { href: "/", label: "Panoramica", icon: Gauge, ownerOnly: false },
   { href: "/zone", label: "Zone", icon: Radar },
   { href: "/memoria", label: "Memoria", icon: History },
+  { href: "/email", label: "Email", icon: Mail, ownerOnly: true },
   { href: "/impostazioni", label: "Impostazioni", icon: Settings },
   { href: "/team", label: "Team", icon: Users },
   { href: "/profilo", label: "Profilo", icon: User },
 ];
 
-export function NavLinks() {
+export function NavLinks({ isOwner }: { isOwner: boolean }) {
   const pathname = usePathname();
   return (
     <nav aria-label="Sezioni" className="px-3 pb-3 lg:px-3 lg:pb-0">
       <ul className="flex flex-wrap gap-1 lg:flex-col lg:flex-nowrap">
-        {LINKS.map(({ href, label, icon: Icon }) => {
+        {LINKS.filter((link) => isOwner || !link.ownerOnly).map(({ href, label, icon: Icon }) => {
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
           return (
             <li key={href}>

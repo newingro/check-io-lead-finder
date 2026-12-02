@@ -141,3 +141,39 @@ def check_messages(
     if len(objections) < 4:
         problems.append("Telefonata: mancano risposte alle obiezioni tipiche")
     return problems
+
+
+EMAIL_NOTE_MAX = 320
+SENTENCE_END = re.compile(r"[.!?](?:\s|$)")
+
+
+def check_email_note(note: str, *, allowed: set[str], reviews_read: int | None = None) -> list[str]:
+    """La frase personalizzata dell'email (dopo «Ho trovato … tra gli annunci pubblici online.»)."""
+    text = " ".join(note.split())
+    lower = text.lower()
+    if not text:
+        return ["Nota email: vuota"]
+    problems: list[str] = []
+    if len(text) > EMAIL_NOTE_MAX:
+        problems.append(f"Nota email: {len(text)} caratteri (massimo {EMAIL_NOTE_MAX})")
+    if len(SENTENCE_END.findall(text)) > 2:
+        problems.append("Nota email: al massimo 2 frasi")
+    if "google" in lower or re.search(r"\bmaps\b|\bscheda\b", lower):
+        problems.append("Nota email: non nominare Google, Maps o la scheda")
+    if re.search(r"alloggiati|istat|tassa di soggiorno|\bcin\b", lower):
+        problems.append("Nota email: niente burocrazia (la registrazione CIN è già nell'elenco dei servizi)")
+    if re.search(r"pulizi|manutenz", lower):
+        problems.append("Nota email: non parlare di pulizie o manutenzioni")
+    if "%" in text or "€" in text or "euro" in lower:
+        problems.append("Nota email: contiene percentuali o prezzi")
+    if re.search(r"garant|guadagn|promett", lower):
+        problems.append("Nota email: niente promesse, garanzie o guadagni")
+    for word in BANNED:
+        if word in lower and not word.startswith("garant"):
+            problems.append(f"Nota email: frase vietata «{word}»")
+    if reviews_read == 0 and READ_REVIEWS.search(text):
+        problems.append("Nota email: nessuna recensione letta: non dire di averle lette")
+    unknown = sorted(n for n in _numbers(text) if n not in allowed)
+    if unknown:
+        problems.append(f"Nota email: numeri non presenti nei dati ({', '.join(unknown)})")
+    return problems

@@ -145,10 +145,31 @@ del gestionale. Consiglio: imposta anche un limite di richieste al giorno nella 
 **Da verificare con il consulente prima della partenza**: testo del primo contatto, base giuridica per WhatsApp
 ed email, e i termini di Google Maps Platform sulla conservazione dei dati delle schede.
 
+## Email di primo contatto (Brevo)
+
+Le strutture con **cellulare** vanno su WhatsApp (schede Telegram). Quelle **senza cellulare ma con email**
+(affitto breve provato, punteggio ≥ minimo) vanno nella coda della pagina **Email** del gestionale:
+
+1. a ogni giro il radar mette in coda le nuove (al massimo 10 per giro e mai più di due giorni di invii in
+   attesa), controllando che l'indirizzo non sia mai stato contattato, non sia escluso (`opt_out`) e non
+   appartenga a un'altra struttura già in mano a qualcuno;
+2. l'email è quella approvata dal titolare (`admin/src/lib/email.ts`); Claude scrive solo la frase sulla
+   struttura, con i controlli di `check_email_note` (se non li supera l'email parte senza quella frase);
+3. il titolare legge, corregge se serve e preme **Invia**: parte da `info@check-io.it` con Brevo, con link di
+   disiscrizione (pagina e un clic dal programma di posta) e informativa privacy;
+4. limite di invii al giorno nelle Impostazioni (predefinito 20, massimo 300 col piano gratuito di Brevo);
+5. gli esiti (consegnata, aperta, rimbalzata, spam, disiscritto) si leggono da Brevo a ogni apertura della
+   pagina; rimbalzi, spam e disiscrizioni finiscono in `opt_out` e non vengono più contattati da nessun canale.
+
+**Variabile su Vercel** (progetto del gestionale, mai in chat): `BREVO_API_KEY`. Su Brevo il mittente
+`info@check-io.it` va verificato e il dominio `check-io.it` autenticato (record DNS su IONOS), altrimenti Brevo
+rifiuta l'invio e la pagina lo dice.
+
 ## Gestionale web
 
 La cartella `admin/` contiene il gestionale (Next.js) pubblicato su **admin.check-io.it**:
-zone con mappa e raggio, impostazioni, pausa e modalità, team e account. Istruzioni in `admin/README.md`.
+zone con mappa e raggio, impostazioni, pausa e modalità, team e account, email di primo contatto.
+Istruzioni in `admin/README.md`.
 
 ## Struttura
 

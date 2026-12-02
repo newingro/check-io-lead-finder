@@ -87,9 +87,9 @@ class AnalysisService:
         if require_contacts and not prop.phone_normalized and not prop.email_normalized:
             await self.discard(prop, "senza_contatti", "Nessun telefono o email pubblici: non si può contattare.")
             return await self.repo.get_property(prop.id) or prop
-        if require_contacts and not is_mobile(prop.phone_normalized):
-            # per ora si lavora solo su WhatsApp: niente analisi (e niente spesa) per fissi o sola email
-            await self.discard(prop, "senza_cellulare", "Nessun cellulare pubblico (solo fisso o email): niente WhatsApp.")
+        if require_contacts and not is_mobile(prop.phone_normalized) and not prop.email_normalized:
+            # cellulare → WhatsApp; senza cellulare ma con email → coda email del gestionale; solo fisso → niente
+            await self.discard(prop, "senza_cellulare", "Nessun cellulare né email pubblici (solo fisso): niente WhatsApp né email.")
             return await self.repo.get_property(prop.id) or prop
         if require_contacts and not short_term_proof(prop.cin, prop.listing_urls):
             # si lavora solo su chi affitta davvero sulle piattaforme: annuncio su Booking/Airbnb… o CIN

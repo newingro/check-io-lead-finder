@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { caricaRegione } from "@/data/italia";
 import type { MemorySummary, PropertyDetail, PropertyEvent, PropertyRow, SettingsRow, TeamRow } from "./data";
 import type { CellaEsplorata, CoperturaProvincia, ProvinciaInfo } from "./italia";
+import { EMAIL_SUBJECT, buildEmailBody } from "./email";
 
 /** Anteprima con dati finti, attiva solo in locale con ADMIN_PREVIEW=1 (mai in produzione). */
 export function assertPreview() {
@@ -20,6 +21,7 @@ export const previewSettings: SettingsRow = {
   cards_per_run: 5,
   searches_per_run: 4,
   google_monthly_requests: 0,
+  email_daily_limit: 20,
   run_days: ["lun", "mar", "mer", "gio", "ven"],
   run_times: ["10:00", "12:30", "15:00"],
   followup_days: 5,
@@ -131,4 +133,34 @@ export const previewEvents: PropertyEvent[] = [
   { id: 3, actor_label: "Matteo D'Amico", source: "gestionale", event_type: "consultata", from_status: null, to_status: null, created_at: "2026-11-23T11:40:00Z" },
   { id: 2, actor_label: "Commerciale di prova", source: "gestionale", event_type: "consultata", from_status: null, to_status: null, created_at: "2026-11-23T10:15:00Z" },
   { id: 1, actor_label: "bot", source: "bot", event_type: "trovata", from_status: null, to_status: "nuovo", created_at: "2026-11-23T09:12:00Z" },
+];
+
+/** Email di esempio per l'anteprima della pagina Email. */
+export const previewEmailQueue = [
+  {
+    id: "40000000-0000-4000-8000-000000000001",
+    property_id: "30000000-0000-4000-8000-000000000001",
+    property_name: "Esempio · Baita sulla neve",
+    to_email: "esempio@prova.test",
+    status: "in_coda" as const,
+    error: null,
+    subject: EMAIL_SUBJECT,
+    body: buildEmailBody({
+      struttura: "Esempio · Baita sulla neve",
+      nota: "Ha un voto di 4,6 su 18 recensioni pubbliche: una base ottima, che con più visibilità può portare più prenotazioni.",
+      firmatario: "Matteo D'Amico",
+    }),
+    noteMissing: false,
+  },
+  {
+    id: "40000000-0000-4000-8000-000000000002",
+    property_id: null,
+    property_name: "Esempio · Casa del Lago",
+    to_email: "lago@prova.test",
+    status: "errore" as const,
+    error: "Brevo non accetta ancora il mittente info@check-io.it: verifica il mittente e autentica il dominio check-io.it su Brevo.",
+    subject: EMAIL_SUBJECT,
+    body: buildEmailBody({ struttura: "Esempio · Casa del Lago", nota: "", firmatario: "Matteo D'Amico" }),
+    noteMissing: true,
+  },
 ];

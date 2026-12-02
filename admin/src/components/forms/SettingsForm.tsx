@@ -46,6 +46,7 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsInput; c
       monthly_ai_budget_eur: num("monthly_ai_budget_eur"),
       monthly_search_budget_eur: num("monthly_search_budget_eur"),
       google_monthly_requests: num("google_monthly_requests"),
+      email_daily_limit: num("email_daily_limit"),
       data_retention_months: num("data_retention_months"),
     };
     startTransition(async () => {
@@ -103,6 +104,20 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsInput; c
         <NumberField name="archive_after_days" label="Archivio dopo (giorni senza risposta)" min={1} max={365} value={settings.archive_after_days} disabled={disabled} />
         <NumberField name="max_call_attempts" label="Tentativi di chiamata" min={1} max={10} value={settings.max_call_attempts} disabled={disabled} />
         <NumberField name="call_retry_minutes" label="Richiamo dopo (minuti)" hint="Almeno 120 minuti per chi non risponde." min={30} max={1440} value={settings.call_retry_minutes} disabled={disabled} />
+      </fieldset>
+
+      <fieldset disabled={disabled} className="card grid gap-5 p-6 sm:grid-cols-2">
+        <legend className="sr-only">Email</legend>
+        <h2 className="text-lg font-semibold text-navy-900 sm:col-span-2">Email di primo contatto</h2>
+        <NumberField
+          name="email_daily_limit"
+          label="Email al giorno (massimo)"
+          hint="Quante email si possono inviare in un giorno dalla pagina Email. Parti basso (20) per far conoscere il dominio ai provider; il piano gratuito di Brevo arriva a 300. 0 = coda email spenta."
+          min={0}
+          max={300}
+          value={settings.email_daily_limit}
+          disabled={disabled}
+        />
       </fieldset>
 
       <fieldset disabled={disabled} className="card grid gap-5 p-6 sm:grid-cols-2">

@@ -59,6 +59,7 @@ class Settings:
     updated_at: datetime | None = None
     searches_per_run: int = 4
     google_monthly_requests: int = 0
+    email_daily_limit: int = 20
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,8 @@ def short_term_proof(cin: str | None, listing_urls: dict[str, str] | None) -> li
 
 
 OPEN_STATUSES = ("proposto", "approvato")
+# Già in mano a qualcuno o già contattata: la stessa email non riceve un altro primo contatto.
+CONTACTED_STATUSES = ("proposto", "approvato", "contattato", "followup", "richiamare", "risposto", "trattativa", "cliente")
 
 
 @dataclass

@@ -146,7 +146,7 @@ async def test_regole_di_accesso_del_gestionale(repo):
                 results = cur.fetchall()
             if not cur.nextset():
                 break
-    assert results and len(results) == 40
+    assert results and len(results) == 57
     failed = [name for name, ok in results if not ok]
     assert failed == []
 
@@ -310,3 +310,35 @@ async def test_strutture_costi_e_schede_sul_database(repo):
         assert conn.execute("select count(*) from property_events where event_type = 'approvata'").fetchone()[0] == 1
         assert conn.execute("select pages, cell from search_runs").fetchone() == (1, "980_170")
         assert conn.execute("select searches_per_run from finder_settings").fetchone()[0] == 4
+
+
+async def test_coda_email_sul_database(repo):
+    """Coda email: solo analizzate senza cellulare, mai due volte lo stesso indirizzo, niente esclusi."""
+    from app.domain.dedupe import Candidate, fingerprints
+
+    repository, url = repo
+    assert (await repository.get_settings()).email_daily_limit == 20
+
+    async def add(name: str, email: str, phone: str | None, pid: str, score: int = 80) -> str:
+        candidate = Candidate(name=name, address=f"Via {name}", google_place_id=pid, phone=phone, email=email)
+        new_id = await repository.insert_property(candidate, fingerprints(candidate), cell="980_170", provincia="047",
+                                                  zone="Pistoia", query="b&b")
+        await repository.update_property(new_id, status="analizzato", score=score)
+        return new_id
+
+    fisso = await add("Casa Fisso", "Info@Fisso.it", "0573 123456", "p1")
+    await add("Casa Mobile", "mobile@casa.it", "333 7654321", "p2")  # cellulare: va su WhatsApp
+    await add("Casa Bassa", "bassa@casa.it", None, "p3", score=30)  # sotto il minimo
+    await add("Casa Esclusa", "no@casa.it", None, "p4")
+    await repository.add_opt_out(None, "no@casa.it", "prova", None)
+    candidates = await repository.email_candidates(60, 10)
+    assert [c.id for c in candidates] == [fisso]
+    assert [c.name for c in await repository.proposal_candidates(60, 10)] == ["Casa Mobile"]
+
+    assert await repository.queue_email(fisso, "Info@Fisso.it", "info@fisso.it", "Casa Fisso", "Nota")
+    assert not await repository.queue_email(fisso, "Info@Fisso.it", "info@fisso.it", "Casa Fisso", "Di nuovo")
+    assert await repository.email_queue_size() == 1
+    assert await repository.email_candidates(60, 10) == []  # già nel registro
+    with psycopg.connect(url) as conn:
+        row = conn.execute("select status, note, length(unsubscribe_token) from email_sends").fetchone()
+    assert row == ("in_coda", "Nota", 64)

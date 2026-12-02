@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { SignOutButton } from "./SignOutButton";
 import { NavLinks } from "./NavLinks";
 
-export function Shell({ name, role, children }: { name: string; role: string; children: ReactNode }) {
+export function Shell({ name, role, isOwner, children }: { name: string; role: string; isOwner: boolean; children: ReactNode }) {
   return (
     <div className="min-h-svh lg:grid lg:grid-cols-[15rem_1fr]">
       <aside className="bg-navy-950 text-white lg:sticky lg:top-0 lg:h-svh">
@@ -14,7 +14,7 @@ export function Shell({ name, role, children }: { name: string; role: string; ch
           </Link>
           <p className="text-[0.65rem] font-semibold tracking-[0.2em] text-turq-400 uppercase lg:mt-2">Gestionale</p>
         </div>
-        <NavLinks />
+        <NavLinks isOwner={isOwner} />
         <div className="hidden border-t border-white/10 px-6 py-5 text-sm lg:absolute lg:inset-x-0 lg:bottom-0 lg:block">
           <p className="font-semibold">{name}</p>
           <p className="text-white/60">{role}</p>

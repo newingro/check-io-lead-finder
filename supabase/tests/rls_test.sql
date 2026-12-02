@@ -211,5 +211,92 @@ insert into esiti select 'pulizia tiene i clienti',
 insert into esiti select 'resta solo l impronta', property_id is null
   from public.property_fingerprints where kind = 'google' and hash = repeat('a', 64);
 
+-- ── Email di primo contatto (Brevo) ──────────────────────────
+insert into public.properties (id, name, status, email, email_normalized) values
+  ('20000000-0000-4000-8000-000000000005', 'Casa Email Uno', 'proposto', 'uno@prova.test', 'uno@prova.test'),
+  ('20000000-0000-4000-8000-000000000006', 'Casa Email Due', 'proposto', 'due@prova.test', 'due@prova.test');
+insert into public.email_sends (id, property_id, property_name, to_email, email_normalized, note) values
+  ('30000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000005', 'Casa Email Uno', 'uno@prova.test', 'uno@prova.test', 'Nota'),
+  ('30000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000006', 'Casa Email Due', 'due@prova.test', 'due@prova.test', 'Nota');
+do $$ begin
+  insert into public.email_sends (property_name, to_email, email_normalized) values ('Doppione', 'uno@prova.test', 'uno@prova.test');
+  insert into esiti values ('stesso indirizzo mai due volte in coda', false);
+exception when unique_violation then
+  insert into esiti values ('stesso indirizzo mai due volte in coda', true);
+end $$;
+
+-- Commerciale: non vede né invia le email
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000002","aal":"aal2","role":"authenticated"}';
+insert into esiti select 'commerciale non vede le email', count(*) = 0 from public.email_sends;
+do $$ begin
+  perform public.email_prenota('30000000-0000-4000-8000-000000000001', 'Gestiamo noi il tuo affitto breve', repeat('testo ', 20));
+  insert into esiti values ('commerciale non invia email', false);
+exception when insufficient_privilege then
+  insert into esiti values ('commerciale non invia email', true);
+end $$;
+reset role;
+
+-- Titolare: prenota, registra l'invio, limite del giorno, esiti di Brevo
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000001","aal":"aal2","role":"authenticated"}';
+insert into esiti select 'titolare vede le email', count(*) = 2 from public.email_sends;
+insert into esiti select 'prenotazione restituisce il destinatario', to_email = 'uno@prova.test' and length(unsubscribe_token) = 64
+  from public.email_prenota('30000000-0000-4000-8000-000000000001', 'Gestiamo noi il tuo affitto breve', repeat('testo ', 20));
+select public.email_esito('30000000-0000-4000-8000-000000000001', '<prova-1@smtp-relay.brevo>');
+update public.finder_settings set email_daily_limit = 1 where id = 1;
+do $$ begin
+  perform public.email_prenota('30000000-0000-4000-8000-000000000002', 'Gestiamo noi il tuo affitto breve', repeat('testo ', 20));
+  insert into esiti values ('limite del giorno rispettato', false);
+exception when program_limit_exceeded then
+  insert into esiti values ('limite del giorno rispettato', true);
+end $$;
+insert into esiti select 'esiti di brevo fanno solo salire lo stato', public.email_eventi(
+  '[{"messageId":"<prova-1@smtp-relay.brevo>","event":"delivered"},{"messageId":"<prova-1@smtp-relay.brevo>","event":"opened"},{"messageId":"<prova-1@smtp-relay.brevo>","event":"delivered"}]'
+) = 2;
+reset role;
+insert into esiti select 'email inviata registrata', status = 'aperta' and sent_at is not null
+  and sent_by = '10000000-0000-4000-8000-000000000001' from public.email_sends where id = '30000000-0000-4000-8000-000000000001';
+insert into esiti select 'struttura contattata via email', status = 'contattato' and channel = 'email'
+  from public.properties where id = '20000000-0000-4000-8000-000000000005';
+
+-- Chi ha detto no non riceve email: la prenotazione non restituisce nulla e l'email è scartata
+update public.finder_settings set email_daily_limit = 5 where id = 1;
+insert into public.opt_out (email_normalized, reason) values ('due@prova.test', 'prova');
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000001","aal":"aal2","role":"authenticated"}';
+insert into esiti select 'chi ha detto no non riceve email', count(*) = 0
+  from public.email_prenota('30000000-0000-4000-8000-000000000002', 'Gestiamo noi il tuo affitto breve', repeat('testo ', 20));
+reset role;
+insert into esiti select 'email a chi ha detto no scartata', status = 'scartata'
+  from public.email_sends where id = '30000000-0000-4000-8000-000000000002';
+
+-- Disiscrizione dal link: solo il server (chiave segreta), mai il browser
+select set_config('prova.token', unsubscribe_token, true) from public.email_sends where id = '30000000-0000-4000-8000-000000000001';
+set local role anon;
+do $$ begin
+  perform public.email_disiscrivi(current_setting('prova.token'));
+  insert into esiti values ('anonimo non usa la disiscrizione diretta', false);
+exception when insufficient_privilege then
+  insert into esiti values ('anonimo non usa la disiscrizione diretta', true);
+end $$;
+reset role;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000001","aal":"aal2","role":"authenticated"}';
+do $$ begin
+  perform public.email_disiscrivi(current_setting('prova.token'));
+  insert into esiti values ('utente del gestionale non usa la disiscrizione diretta', false);
+exception when insufficient_privilege then
+  insert into esiti values ('utente del gestionale non usa la disiscrizione diretta', true);
+end $$;
+reset role;
+set local role service_role;
+insert into esiti select 'token sbagliato ignorato', not public.email_disiscrivi(repeat('0', 64));
+insert into esiti select 'disiscrizione dal link', public.email_disiscrivi(current_setting('prova.token'));
+reset role;
+insert into esiti select 'disiscritto finisce in non contattare', exists (select 1 from public.opt_out where email_normalized = 'uno@prova.test');
+insert into esiti select 'email segnata disiscritto', status = 'disiscritto' and unsubscribed_at is not null
+  from public.email_sends where id = '30000000-0000-4000-8000-000000000001';
+
 select prova, ok from esiti order by ok, prova;
 rollback;

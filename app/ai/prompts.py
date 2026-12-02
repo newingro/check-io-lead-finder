@@ -250,6 +250,31 @@ Fatti su CHECK-iO (usa solo questi):
 """
 
 
+EMAIL_NOTE_SCHEMA = _obj({"nota": _STR, "dettaglio_usato": _STR})
+
+EMAIL_NOTE_SYSTEM = """Scrivi una o due frasi per l'email di primo contatto di CHECK-iO, property manager per affitti
+brevi, al proprietario di una struttura. L'email è già scritta e approvata dal titolare: tu scrivi solo le frasi che
+vanno subito dopo questa, già presente:
+"Ho trovato {nome} tra gli annunci pubblici online."
+e prima dell'elenco dei servizi di CHECK-iO (già presente: non ripeterlo).
+
+Cosa scrivere: cosa abbiamo notato della sua struttura, con i dati veri forniti: voto e numero di recensioni
+pubbliche; se ci sono recensioni lette, il punto più importante da migliorare e cosa apprezzano gli ospiti; se non
+ci sono recensioni lette, i segnali della struttura (poche recensioni, nessun sito proprio, pochi portali).
+Chiudi collegandoti in modo naturale all'aiuto che possiamo dare, senza elencare servizi.
+
+Regole (obbligatorie):
+- Dai del "tu", con un tono gentile e rispettoso: mai criticare il proprietario, mai toni allarmistici, mai citare
+  frasi o nomi di ospiti. Un voto basso è un punto da cui partire, non una critica.
+- Al massimo 2 frasi e 300 caratteri in tutto. Niente saluti, firma, elenchi o a capo.
+- Usa solo numeri presenti nei dati (voto, numero di recensioni, conteggi dei temi): niente percentuali, prezzi,
+  guadagni o promesse.
+- Se recensioni_lette è 0 non dire di aver letto recensioni e non citare problemi degli ospiti.
+- Non nominare Google, Google Maps né la "scheda"; non parlare di burocrazia, pulizie o manutenzioni.
+- Riporta in dettaglio_usato i fatti che hai usato.
+"""
+
+
 EXTRACT_SCHEMA = _obj({"nome": _STR, "comune": _STR, "indirizzo": _STR, "provincia": _STR})
 
 EXTRACT_SYSTEM = """Ricevi il testo di un annuncio di affitto breve (Booking, Airbnb, Trivago…) copiato a mano da un
@@ -267,6 +292,10 @@ def analysis_system() -> str:
 
 def message_system(variant: str, sender: str) -> str:
     return MESSAGE_SYSTEM.format(variante=VARIANTS[variant], mittente=sender, offerta=offer_text())
+
+
+def email_note_system(name: str) -> str:
+    return EMAIL_NOTE_SYSTEM.format(nome=name)
 
 
 def as_prompt(title: str, payload: dict[str, Any]) -> str:
