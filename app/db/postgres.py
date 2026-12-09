@@ -179,7 +179,7 @@ class PostgresRepository:
                 "select zones, property_types, search_queries, min_score, cards_per_run, run_times, run_days, "
                 "followup_days, max_followups, archive_after_days, max_call_attempts, call_retry_minutes, "
                 "monthly_ai_budget_eur, monthly_search_budget_eur, data_retention_months, version, updated_by, "
-                "updated_at, searches_per_run, google_monthly_requests, email_daily_limit from finder_settings where id = 1"
+                "updated_at, searches_per_run, google_monthly_requests, email_daily_limit, google_daily_requests from finder_settings where id = 1"
             )
             row = await cur.fetchone()
         return Settings(**row)
@@ -525,6 +525,25 @@ class PostgresRepository:
             )
             row = await cur.fetchone()
         return int(row["n"])
+
+    async def google_quota_hit(self, since: datetime) -> bool:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "select exists (select 1 from search_runs where started_at >= %s and status = 'errore' "
+                "and error ilike '%%429%%' and (error ilike '%%quota%%' or error ilike '%%resource_exhausted%%')) as hit",
+                (since,),
+            )
+            row = await cur.fetchone()
+        return bool(row["hit"])
+
+    async def heartbeat(self, *, started: bool = False) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "insert into bot_heartbeat (id, seen_at, started_at) values (1, now(), case when %s then now() end) "
+                "on conflict (id) do update set seen_at = now(), "
+                "started_at = case when %s then now() else bot_heartbeat.started_at end",
+                (started, started),
+            )
 
     async def recent_details_runs(self, limit: int) -> list[int]:
         async with self.pool.connection() as conn:

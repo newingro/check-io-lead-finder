@@ -39,6 +39,7 @@ REVIEWS_PROMPT = (
     "Rifaccio l'analisi e riscrivo i messaggi. Per lasciar perdere: /annulla"
 )
 PURGE_TIME = "03:15"
+HEARTBEAT_SECONDS = 300  # segnale di vita nel database ogni 5 minuti (lo legge il gestionale)
 
 
 def deps(context: ContextTypes.DEFAULT_TYPE) -> dict[str, Any]:
@@ -103,6 +104,11 @@ async def _run_for(context: ContextTypes.DEFAULT_TYPE, rounds: RoundService, tri
     )
     if report.waiting:
         text += f" {report.waiting} aspettano qualcuno di turno."
+    if report.google_blocked:
+        text += (
+            "\n\n⚠️ Le ricerche su Google sono ferme per oggi: è finita la quota giornaliera. "
+            "Riprendono domani mattina verso le 9. Intanto puoi lavorare le schede che hai e usare /analizza."
+        )
     try:
         await context.bot.send_message(member.telegram_chat_id, text)
     except TelegramError as exc:
@@ -116,6 +122,13 @@ async def tick(context: ContextTypes.DEFAULT_TYPE) -> None:
     now = datetime.now(data["timezone"])
     hhmm = now.strftime("%H:%M")
     key = now.strftime("%Y-%m-%d ") + hhmm
+    last = data.get("last_heartbeat")
+    if last is None or (now - last).total_seconds() >= HEARTBEAT_SECONDS:
+        data["last_heartbeat"] = now
+        try:
+            await repo.heartbeat()
+        except Exception:  # noqa: BLE001 - il segnale si riprova al controllo successivo
+            log.exception("Segnale di vita non registrato")
     try:
         if hhmm == PURGE_TIME and data.get("last_purge") != now.date():
             data["last_purge"] = now.date()
@@ -519,6 +532,8 @@ def format_details_test(t: DetailsTest) -> str:
         return f"❌ Prova non riuscita: Google ha risposto con un errore ({t.error}). Riprova con /verifica recensioni."
     if t.outcome == "limite":
         return f"➖ Richieste Google del mese finite ({t.used} su {t.limit}): nessuna prova fatta."
+    if t.outcome == "limite_giorno":
+        return "➖ Ricerche Google di oggi finite: nessuna prova fatta. Riprova domani con /verifica recensioni."
     if t.outcome == "nessuna_struttura":
         return "➖ Nessuna struttura in memoria con recensioni su Google: la prova si fa dopo il primo giro."
     if t.outcome == "giro_in_corso":

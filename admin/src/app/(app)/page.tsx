@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { StateControls } from "@/components/forms/StateControls";
-import { Badge, PageHeader } from "@/components/ui";
-import { loadRecentActivity, loadSettings, loadState, loadTeam } from "@/lib/data";
+import { Badge, Notice, PageHeader } from "@/components/ui";
+import { botStatus } from "@/lib/bot-status";
+import { loadBotHeartbeat, loadRecentActivity, loadSettings, loadState, loadTeam } from "@/lib/data";
 import { ACTION_LABELS, formatDateTime } from "@/lib/format";
 import { requireMember } from "@/lib/member";
 import { isProvinceZone, zoneDetail } from "@/lib/zones";
@@ -12,17 +13,34 @@ export const metadata: Metadata = { title: "Panoramica" };
 export default async function OverviewPage() {
   const member = await requireMember();
   const isOwner = member.role === "titolare";
-  const [state, settings, team, activity] = await Promise.all([
+  const [state, settings, team, activity, heartbeat] = await Promise.all([
     loadState(),
     loadSettings(),
     loadTeam(),
     isOwner ? loadRecentActivity() : Promise.resolve([]),
+    loadBotHeartbeat(),
   ]);
+  const bot = botStatus(heartbeat?.seen_at);
   const activeZones = settings?.zones.filter((z) => z.attiva) ?? [];
 
   return (
     <>
       <PageHeader title={`Ciao ${member.name.split(" ")[0]}`} description="Lo stato del Lead Finder a colpo d'occhio." />
+      <div className="mb-6">
+        {bot.kind === "acceso" ? (
+          <Notice tone="ok">
+            <strong>Bot acceso</strong> · ultimo segnale {bot.minutes === 0 ? "meno di un minuto fa" : `${bot.minutes} minuti fa`}
+            {heartbeat?.started_at ? ` · avviato il ${formatDateTime(heartbeat.started_at)}` : ""}.
+          </Notice>
+        ) : bot.kind === "spento" ? (
+          <Notice tone="error">
+            <strong>Il bot sembra spento</strong>: ultimo segnale il {formatDateTime(bot.since)}. Niente giri, schede né risposte su
+            Telegram finché non riparte. {isOwner ? "Controlla il servizio su Railway (Deployments → stato e log) e riavvialo." : "Avvisa il titolare."}
+          </Notice>
+        ) : (
+          <Notice tone="info">Stato del bot non ancora disponibile: compare dopo il prossimo avvio del bot.</Notice>
+        )}
+      </div>
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="card p-6" aria-labelledby="stato-title">
           <h2 id="stato-title" className="text-lg font-semibold text-navy-900">

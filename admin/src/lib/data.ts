@@ -242,3 +242,15 @@ export async function loadGoogleRequestsThisMonth(): Promise<number | null> {
   if (error) return null;
   return (data ?? []).reduce((sum, row) => sum + (Number(row.pages) || 0), 0);
 }
+
+export interface BotHeartbeat {
+  seen_at: string;
+  started_at: string | null;
+}
+
+/** Ultimo segnale di vita del bot (lo scrive ogni 5 minuti). */
+export async function loadBotHeartbeat(): Promise<BotHeartbeat | null> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("bot_heartbeat").select("seen_at, started_at").eq("id", 1).maybeSingle();
+  return (data as BotHeartbeat | null) ?? null;
+}

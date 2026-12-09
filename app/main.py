@@ -157,6 +157,7 @@ def build_application(config: Config) -> Application:
         app.job_queue.run_repeating(
             handlers.watch_settings, interval=config.settings_poll_seconds, first=config.settings_poll_seconds
         )
+        await repo.heartbeat(started=True)
         app.job_queue.run_repeating(leads.tick, interval=30, first=10)
         app.create_task(leads.startup_key_check(app), name="verifica-chiavi")
         app.create_task(leads.startup_details_test(app), name="prova-recensioni")

@@ -46,6 +46,7 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsInput; c
       monthly_ai_budget_eur: num("monthly_ai_budget_eur"),
       monthly_search_budget_eur: num("monthly_search_budget_eur"),
       google_monthly_requests: num("google_monthly_requests"),
+      google_daily_requests: num("google_daily_requests"),
       email_daily_limit: num("email_daily_limit"),
       data_retention_months: num("data_retention_months"),
     };
@@ -132,6 +133,15 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsInput; c
           min={0}
           max={1000000}
           value={settings.google_monthly_requests}
+          disabled={disabled}
+        />
+        <NumberField
+          name="google_daily_requests"
+          label="Massimo richieste Google al giorno"
+          hint="La quota giornaliera del progetto Google Cloud (oggi circa 100): conta i giri programmati e le /cerca di tutti. Raggiunta, le ricerche si fermano fino alla mattina dopo verso le 9 (quando Google azzera la quota). 0 = nessun limite giornaliero."
+          min={0}
+          max={100000}
+          value={settings.google_daily_requests}
           disabled={disabled}
         />
         <NumberField name="data_retention_months" label="Conservazione dati (mesi)" hint="Dopo questo periodo le strutture vengono archiviate." min={1} max={60} value={settings.data_retention_months} disabled={disabled} />

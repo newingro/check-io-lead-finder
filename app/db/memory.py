@@ -51,6 +51,8 @@ class InMemoryRepository:
         self.properties: dict[str, dict[str, Any]] = {}
         self.opt_out: list[tuple[str | None, str | None]] = []
         self.email_sends: list[dict[str, Any]] = []
+        self.heartbeats: list[datetime] = []
+        self.bot_started_at: datetime | None = None
         self.events: list[dict[str, Any]] = []
         self.search_runs: dict[str, dict[str, Any]] = {}
         self.ai_usage: list[dict[str, Any]] = []
@@ -344,6 +346,18 @@ class InMemoryRepository:
 
     async def month_google_requests(self, since: datetime) -> int:
         return sum(int(r.get("pages") or 0) for r in self.search_runs.values() if r["started_at"] >= since)
+
+    async def google_quota_hit(self, since: datetime) -> bool:
+        return any(
+            r["started_at"] >= since and r["status"] == "errore" and "429" in (r.get("error") or "")
+            for r in self.search_runs.values()
+        )
+
+    async def heartbeat(self, *, started: bool = False) -> None:
+        now = datetime.now(UTC)
+        self.heartbeats.append(now)
+        if started:
+            self.bot_started_at = now
 
     async def recent_details_runs(self, limit: int) -> list[int]:
         runs = [

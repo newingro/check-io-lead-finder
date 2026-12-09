@@ -167,10 +167,11 @@ class FakeAnthropic:
 
 
 class FakePlaces:
-    def __init__(self, places: list[dict[str, Any]], pages: int = 1, fail: bool = False):
+    def __init__(self, places: list[dict[str, Any]], pages: int = 1, fail: bool = False, error: str | None = None):
         self.places = places
         self.pages = pages
-        self.fail = fail
+        self.fail = fail or error is not None
+        self.error = error or "Google ha risposto 403: API key not valid"
         self.calls: list[tuple[str, tuple]] = []
         self.details_calls = 0
 
@@ -178,7 +179,7 @@ class FakePlaces:
         self.calls.append((query, bounds))
         self.max_pages_seen = max_pages
         if self.fail:
-            raise PlacesError("Google ha risposto 403: API key not valid")
+            raise PlacesError(self.error)
         return SearchResult([parse_place(p) for p in self.places], min(self.pages, max_pages))
 
     async def find(self, query: str) -> SearchResult:
@@ -1424,3 +1425,62 @@ def test_controlli_della_nota_email():
     assert check_email_note(portali, allowed=allowed, platforms=["Airbnb"]) == [
         "Nota email: la struttura è già su Airbnb: non dire che non è sui portali"
     ]
+
+
+# ── Limite giornaliero di Google ─────────────────────────────
+QUOTA_429 = ("Google ha risposto 429: Quota exceeded for quota metric 'SearchTextRequest' and limit "
+             "'SearchTextRequest per day' of service 'places.googleapis.com'")
+
+
+async def test_limite_giornaliero_google_ferma_le_ricerche_prima():
+    repo, _ = await make_repo(google_daily_requests=2, searches_per_run=3)
+    for _ in range(2):  # due richieste già fatte oggi
+        run = await repo.start_search_run(zone="Pistoia", query="b&b", cell=None, provincia=None)
+        await repo.finish_search_run(run, status="completata", results=0, new=0, known=0, excluded=0, pages=1,
+                                     cost_eur=Decimal(0))
+    places = FakePlaces([google_place("g1", "Baita")])
+    service, notifier = make_round(repo, places, FakeAnthropic())
+    report = await service.run("prova")
+    assert places.calls == [] and report.searches == 0 and report.google_blocked
+    assert "Ricerche su Google ferme per oggi" in notifier.summaries[0]
+    assert "Richieste Google di oggi: 2 su 2" in notifier.summaries[0]
+
+
+async def test_quota_superata_di_google_non_si_riprova_fino_a_domani():
+    repo, _ = await make_repo(searches_per_run=3)
+    places = FakePlaces([], error=QUOTA_429)
+    service, notifier = make_round(repo, places, FakeAnthropic())
+    report = await service.run("prova")
+    assert len(places.calls) == 1 and report.google_blocked  # si ferma al primo «quota superata»
+    assert "quota giornaliera superata" in notifier.summaries[0]
+    report2 = await service.run("prova")  # stesso giorno: nessuna richiesta a Google
+    assert len(places.calls) == 1 and report2.google_blocked and report2.searches == 0
+
+
+async def test_cerca_del_commerciale_spiega_la_quota_finita():
+    from .fakes import FakeBot
+
+    repo, _ = await make_repo(searches_per_run=2)
+    places = FakePlaces([], error=QUOTA_429)
+    service, _ = make_round(repo, places, FakeAnthropic())
+    seller = await repo.create_member("Riccardo Casarosa", "commerciale", ALL_DAY)
+    seller = await repo.link_member_directly(seller.id, 2002, 2002, "riccardo")
+    bot = FakeBot()
+    context = SimpleNamespace(bot=bot, application=SimpleNamespace(bot_data={"rounds": service, "repo": repo}))
+    await leads._run_for(context, service, "avviato da Riccardo", seller)
+    text = bot.sent[-1][1] if bot.sent else ""
+    assert "ferme per oggi" in text and "/analizza" in text
+
+
+async def test_segnale_di_vita_ogni_cinque_minuti(monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    repo, _ = await make_repo(run_times=[])  # nessun giro in mezzo alla prova
+    data = {"repo": repo, "timezone": ZoneInfo("Europe/Rome")}
+    context = SimpleNamespace(application=SimpleNamespace(bot_data=data))
+    await leads.tick(context)
+    await leads.tick(context)  # subito dopo: nessun nuovo segnale
+    assert len(repo.heartbeats) == 1
+    data["last_heartbeat"] -= timedelta(minutes=5)
+    await leads.tick(context)
+    assert len(repo.heartbeats) == 2

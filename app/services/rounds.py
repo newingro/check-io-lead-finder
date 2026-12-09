@@ -34,6 +34,7 @@ from app.integrations.google_places import MAX_PAGES, FoundPlace, PlacesClient, 
 from app.integrations.website import check_website
 from app.services.analysis import AnalysisService
 from app.services.emails import EmailQueueService
+from app.services.google_quota import QUOTA_NOTE, daily_status, is_quota_error
 from app.services.messages import MessageService
 from app.services.radar import RadarService
 
@@ -80,6 +81,9 @@ class RoundReport:
     details_reviews: int = 0
     reanalyzed: int = 0
     emails_queued: int = 0
+    google_day_used: int = 0
+    google_day_limit: int = 0
+    google_blocked: bool = False
     notes: list[str] = field(default_factory=list)
 
 
@@ -93,8 +97,13 @@ class GoogleBudget:
     page_cost: Decimal
     month_search: Decimal
     search_budget: Decimal
+    day_limit: int = 0  # limite giornaliero di Google (0 = nessuno)
+    day_used: int = 0
+    blocked: bool = False  # Google ha già risposto «quota superata» oggi
 
     def can_spend(self, pages: int = 1) -> bool:
+        if self.blocked or (self.day_limit > 0 and self.day_used + pages > self.day_limit):
+            return False
         if self.limit <= 0 and not self.price_set:
             return False
         if self.limit > 0 and self.used + pages > self.limit:
@@ -103,6 +112,7 @@ class GoogleBudget:
 
     def spend(self, cost: Decimal, pages: int = 1) -> None:
         self.used += pages
+        self.day_used += pages
         self.month_search += cost
 
 
@@ -118,7 +128,7 @@ class DetailsRead:
 class DetailsTest:
     """Esito della prova da una richiesta sulla scheda singola."""
 
-    outcome: str  # recensioni | senza_testo | nessuna | errore | spenta | limite | nessuna_struttura | giro_in_corso
+    outcome: str  # recensioni | senza_testo | nessuna | errore | spenta | limite | limite_giorno | nessuna_struttura | giro_in_corso
     name: str = ""
     ratings: int = 0
     raw: int = 0
@@ -138,6 +148,8 @@ def format_report(r: RoundReport, timezone: ZoneInfo) -> str:
     lines.append(f"🔎 Ricerche Google: {r.searches} ({r.pages} pagine) · strutture trovate {r.results}")
     if r.google_limit:
         lines.append(f"   Richieste Google del mese: {r.google_requests} su {r.google_limit} (gratuite)")
+    if r.google_day_limit:
+        lines.append(f"   Richieste Google di oggi: {r.google_day_used} su {r.google_day_limit} (limite giornaliero)")
     if r.results:
         lines.append(f"   nuove {r.new} · già in memoria {r.known} · escluse {r.excluded}")
         lines.append(f"   recensioni ricevute da Google: {r.reviews_text}")
@@ -247,6 +259,8 @@ class RoundService:
         limit = settings.google_monthly_requests
         google_used = await self.repo.month_google_requests(since)
         report.google_limit = limit
+        day = await daily_status(self.repo, settings, now)
+        report.google_day_limit = day.limit
 
         # 1. Ricerca
         if self.places is None:
@@ -264,7 +278,14 @@ class RoundService:
                 report.notes.append("Nessuna zona attiva da cercare: impostala dal gestionale (Zone).")
             failures = 0
             for target in targets:
+                if day.exhausted():
+                    report.google_blocked = True
+                    report.notes.append(day.note())
+                    break
                 max_pages = self.pages_per_search
+                remaining_today = day.remaining()
+                if remaining_today is not None:
+                    max_pages = min(max_pages, remaining_today)
                 if limit > 0:
                     max_pages = min(self.pages_per_search, limit - google_used)
                     if max_pages <= 0:
@@ -283,16 +304,24 @@ class RoundService:
                 except (PlacesError, httpx.HTTPError) as exc:
                     failures += 1
                     google_used += 1  # per prudenza si conta anche la richiesta fallita
+                    day.used += 1
                     await self.repo.finish_search_run(
                         run_id, status="errore", results=0, new=0, known=0, excluded=0, pages=1,
                         cost_eur=Decimal(0), error=str(exc)[:500],
                     )
+                    if is_quota_error(str(exc)):
+                        # quota giornaliera di Google finita: inutile riprovare fino a domani
+                        day.blocked = True
+                        report.google_blocked = True
+                        report.notes.append(QUOTA_NOTE)
+                        break
                     if failures >= 2:
                         report.notes.append(f"Google non risponde correttamente: {str(exc)[:200]}")
                         break
                     continue
                 cost = self.page_cost * result.pages
                 google_used += result.pages
+                day.used += result.pages
                 month_search += cost
                 report.search_cost += cost
                 report.searches += 1
@@ -335,6 +364,7 @@ class RoundService:
         budget = GoogleBudget(
             limit=limit, used=google_used, price_set=self.price is not None, page_cost=self.page_cost,
             month_search=month_search, search_budget=report.search_budget,
+            day_limit=day.limit, day_used=day.used, blocked=day.blocked,
         )
         details_ok = self.places is not None and await self.details_available()
 
@@ -377,6 +407,7 @@ class RoundService:
         report.month_search = budget.month_search
         report.month_ai = month_ai
         report.google_requests = budget.used
+        report.google_day_used = budget.day_used
         report.ai_cost = month_ai - month_ai_before
         return report
 
@@ -449,6 +480,9 @@ class RoundService:
                 return DetailsTest("spenta")
             if limit > 0 and used >= limit:
                 return DetailsTest("limite", used=used, limit=limit)
+            day = await daily_status(self.repo, settings, self.clock())
+            if day.exhausted():
+                return DetailsTest("limite_giorno", used=day.used, limit=day.limit)
             pool = [
                 p for status in ("analizzato", "proposto", "approvato", "contattato")
                 for p in await self.repo.properties_by_status(status, 500)

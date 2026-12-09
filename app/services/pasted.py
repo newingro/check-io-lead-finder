@@ -22,6 +22,7 @@ from app.db.repository import Repository
 from app.domain.dedupe import _plain, fingerprints, is_mobile, normalize_phone
 from app.domain.radar import cell_id
 from app.integrations.google_places import FoundPlace, PlacesClient, PlacesError, platform_of
+from app.services.google_quota import QUOTA_NOTE, daily_status, is_quota_error
 
 PASTED_ZONE = "annuncio incollato"
 
@@ -95,6 +96,9 @@ class PastedListingService:
         used = await self.repo.month_google_requests(month_start(self.clock()))
         if limit > 0 and used >= limit:
             return Located("limite", f"Richieste Google del mese finite ({used} su {limit}): riprova il mese prossimo.")
+        day = await daily_status(self.repo, settings, self.clock())
+        if day.exhausted():
+            return Located("limite", day.note())
         return None
 
     async def locate(
@@ -122,6 +126,8 @@ class PastedListingService:
                 run_id, status="errore", results=0, new=0, known=0, excluded=0, pages=1, cost_eur=Decimal(0),
                 error=str(exc)[:500],
             )
+            if is_quota_error(str(exc)):
+                return Located("limite", QUOTA_NOTE)
             return Located("errore", "Google non risponde in questo momento: riprova tra poco.")
         cost = (self.price or Decimal(0)) / Decimal(1000) * self.eur_per_usd
         await self.repo.finish_search_run(

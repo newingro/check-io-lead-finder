@@ -60,6 +60,7 @@ class Settings:
     searches_per_run: int = 4
     google_monthly_requests: int = 0
     email_daily_limit: int = 20
+    google_daily_requests: int = 100
 
 
 @dataclass(frozen=True)

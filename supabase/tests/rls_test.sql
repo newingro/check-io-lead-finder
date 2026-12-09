@@ -298,5 +298,20 @@ insert into esiti select 'disiscritto finisce in non contattare', exists (select
 insert into esiti select 'email segnata disiscritto', status = 'disiscritto' and unsubscribed_at is not null
   from public.email_sends where id = '30000000-0000-4000-8000-000000000001';
 
+-- ── Segnale di vita del bot ──────────────────────────────────
+insert into public.bot_heartbeat (id, seen_at) values (1, now());
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000002","aal":"aal2","role":"authenticated"}';
+insert into esiti select 'il team vede se il bot è acceso', count(*) = 1 from public.bot_heartbeat;
+reset role;
+set local role anon;
+do $$ begin
+  perform 1 from public.bot_heartbeat;
+  insert into esiti values ('anonimo non vede il segnale del bot', false);
+exception when insufficient_privilege then
+  insert into esiti values ('anonimo non vede il segnale del bot', true);
+end $$;
+reset role;
+
 select prova, ok from esiti order by ok, prova;
 rollback;

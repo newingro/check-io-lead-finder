@@ -21,6 +21,7 @@ export const previewSettings: SettingsRow = {
   cards_per_run: 5,
   searches_per_run: 4,
   google_monthly_requests: 0,
+  google_daily_requests: 100,
   email_daily_limit: 20,
   run_days: ["lun", "mar", "mer", "gio", "ven"],
   run_times: ["10:00", "12:30", "15:00"],

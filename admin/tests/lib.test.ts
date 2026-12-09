@@ -47,6 +47,7 @@ test("impostazioni: limiti e formati", () => {
     monthly_ai_budget_eur: 30,
     monthly_search_budget_eur: 30,
     google_monthly_requests: 0,
+    google_daily_requests: 100,
     email_daily_limit: 20,
     data_retention_months: 12,
   };
@@ -58,4 +59,13 @@ test("impostazioni: limiti e formati", () => {
   assert.equal(settingsSchema.safeParse({ ...ok, searches_per_run: 51 }).success, false);
   assert.equal(settingsSchema.safeParse({ ...ok, google_monthly_requests: -1 }).success, false);
   assert.equal(settingsSchema.safeParse({ ...ok, email_daily_limit: 301 }).success, false);
+  assert.equal(settingsSchema.safeParse({ ...ok, google_daily_requests: -1 }).success, false);
+});
+
+test("stato del bot dal segnale di vita", async () => {
+  const { botStatus } = await import("../src/lib/bot-status.ts");
+  const now = new Date("2026-12-09T17:00:00Z");
+  assert.deepEqual(botStatus("2026-12-09T16:56:00Z", now), { kind: "acceso", minutes: 4 });
+  assert.deepEqual(botStatus("2026-12-04T18:32:00Z", now), { kind: "spento", since: "2026-12-04T18:32:00Z" });
+  assert.deepEqual(botStatus(null, now), { kind: "sconosciuto" });
 });
