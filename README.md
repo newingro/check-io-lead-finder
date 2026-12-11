@@ -58,7 +58,13 @@ rilegge ogni 5 minuti e avvisa su Telegram cosa è cambiato. Non serve ripubblic
 
 Tutte le tabelle hanno la sicurezza per righe attiva: le chiavi pubbliche di Supabase non vedono nulla.
 
-### 2. Server (Railway)
+### 2. Server (Google Cloud, macchina gratuita)
+
+Dal 4/12/2026 il bot gira su una macchina e2-micro gratuita di Google Cloud: guida passo passo in
+`docs/server-google-cloud.md` (installazione con un comando: `deploy/gcp/setup.sh`, aggiornamento
+automatico da GitHub ogni 5 minuti). Le istruzioni Railway qui sotto restano solo come riferimento.
+
+#### Railway (non più usato)
 
 1. Su railway.app: **New Project → Deploy from GitHub repo** e scegli questo repository.
 2. Nel servizio, scheda **Variables**, aggiungi:
