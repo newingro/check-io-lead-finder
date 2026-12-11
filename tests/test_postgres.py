@@ -342,3 +342,25 @@ async def test_coda_email_sul_database(repo):
     with psycopg.connect(url) as conn:
         row = conn.execute("select status, note, length(unsubscribe_token) from email_sends").fetchone()
     assert row == ("in_coda", "Nota", 64)
+
+
+async def test_segnale_di_vita_e_quota_google_sul_database(repo):
+    """Query nuove dell'avvio e dei giri: segnale di vita del bot e «quota superata» di Google."""
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
+
+    repository, url = repo
+    assert (await repository.get_settings()).google_daily_requests == 100
+    await repository.heartbeat(started=True)
+    await repository.heartbeat()
+    with psycopg.connect(url) as conn:
+        assert conn.execute("select count(*), bool_and(started_at is not null) from bot_heartbeat").fetchone() == (1, True)
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert not await repository.google_quota_hit(since)
+    run = await repository.start_search_run(zone="x", query="y", cell=None, provincia=None)
+    await repository.finish_search_run(
+        run, status="errore", results=0, new=0, known=0, excluded=0, pages=1, cost_eur=Decimal(0),
+        error="Google ha risposto 429: Quota exceeded for quota metric 'SearchTextRequest' and limit 'per day'",
+    )
+    assert await repository.google_quota_hit(since)
+    assert await repository.month_google_requests(since) == 1
