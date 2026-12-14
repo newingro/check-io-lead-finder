@@ -84,20 +84,49 @@ class TelegramNotifier:
 
 
 # ── Giri programmati ─────────────────────────────────────────
+ROUND_REQUEST = "giro_richiesto"  # chiave in bot_runtime: giro chiesto con /cerca (modalità senza server)
+ROUND_LEASE = "giro_in_corso"  # turno di lavoro: un solo giro alla volta
+
+
+def serverless(context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """Bot su Vercel a chiamata: niente lavori in sottofondo, si risponde e si chiude."""
+    return bool(deps(context).get("serverless"))
+
+
+async def background(context: ContextTypes.DEFAULT_TYPE, job: Any, name: str | None = None) -> None:
+    """Lavoro lungo: sottofondo col bot sempre acceso, subito (entro la chiamata) senza server."""
+    if serverless(context):
+        await job
+    else:
+        context.application.create_task(job, name=name)
+
+
 async def start_round(context: ContextTypes.DEFAULT_TYPE, trigger: str, requester: LeadFinder | None = None) -> bool:
     rounds: RoundService | None = deps(context).get("rounds")
-    if rounds is None or rounds.lock.locked():
+    if rounds is None:
+        return False
+    if serverless(context):
+        # senza server il giro parte al prossimo controllo (entro 5 minuti), non dentro questa chiamata
+        repo: Repository = deps(context)["repo"]
+        if await repo.get_runtime(ROUND_REQUEST) or not await repo.acquire_lease(ROUND_LEASE, 1):
+            return False
+        await repo.release_lease(ROUND_LEASE)
+        await repo.set_runtime(ROUND_REQUEST, {"trigger": trigger, "member_id": requester.id if requester else None})
+        return True
+    if rounds.lock.locked():
         return False
     job = rounds.run(trigger) if requester is None or requester.is_owner else _run_for(context, rounds, trigger, requester)
     context.application.create_task(job, name=f"giro-{trigger}")
     return True
 
 
-async def _run_for(context: ContextTypes.DEFAULT_TYPE, rounds: RoundService, trigger: str, member: LeadFinder) -> None:
+async def _run_for(
+    context: ContextTypes.DEFAULT_TYPE, rounds: RoundService, trigger: str, member: LeadFinder, **run_options: Any
+) -> Any:
     """Giro avviato da un commerciale: il riepilogo completo va al titolare, a lui un esito breve."""
-    report = await rounds.run(trigger)
+    report = await rounds.run(trigger, **run_options)
     if report is None or not member.telegram_chat_id:
-        return
+        return report
     text = (
         f"✅ Giro finito: {report.new} strutture nuove, {report.analyzed} analizzate, "
         f"{report.proposed} schede inviate a chi è di turno."
@@ -113,6 +142,7 @@ async def _run_for(context: ContextTypes.DEFAULT_TYPE, rounds: RoundService, tri
         await context.bot.send_message(member.telegram_chat_id, text)
     except TelegramError as exc:
         log.warning("Esito del giro non consegnato a %s: %s", member.id, exc.__class__.__name__)
+    return report
 
 
 async def tick(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -157,6 +187,19 @@ async def cerca(update: Update, context: ContextTypes.DEFAULT_TYPE, member: Lead
         return
     if not await start_round(context, f"avviato da {member.name}", requester=member):
         await update.effective_message.reply_text("C'è già un giro in corso: aspetta che finisca.")
+        return
+    if serverless(context):
+        await update.effective_message.reply_text(
+            "🛰 Giro prenotato: parte entro 5 minuti. "
+            + ("Ti mando il riepilogo alla fine; " if member.is_owner else "Ti scrivo quando è finito; ")
+            + "le schede arrivano a chi è di turno."
+        )
+        if not member.is_owner:
+            rounds: RoundService = deps(context)["rounds"]
+            try:
+                await rounds.notifier.notify_owners(f"🛰 {member.name} ha chiesto un giro adesso.")
+            except Exception:  # noqa: BLE001 - l'avviso non deve bloccare il giro
+                log.exception("Avviso al titolare non inviato")
         return
     if member.is_owner:
         await update.effective_message.reply_text(
@@ -209,7 +252,7 @@ async def analizza(update: Update, context: ContextTypes.DEFAULT_TYPE, member: L
     await message.reply_text(
         "🔎 Cerco la struttura e il suo cellulare nei dati pubblici, poi la analizzo: ti mando la scheda tra poco."
     )
-    context.application.create_task(_run_pasted(context, member, text, link, cin, prints))
+    await background(context, _run_pasted(context, member, text, link, cin, prints))
 
 
 async def _run_pasted(
@@ -431,7 +474,7 @@ async def start_reviews(
         )
         return
     await message.reply_text("🧠 Rifaccio l'analisi con le recensioni: ti aggiorno la scheda tra poco.")
-    context.application.create_task(apply_reviews(context, member, prop.id, text, message.chat_id))
+    await background(context, apply_reviews(context, member, prop.id, text, message.chat_id))
 
 
 async def apply_reviews(

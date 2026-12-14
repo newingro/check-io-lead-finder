@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import timedelta
 
 import httpx
@@ -125,6 +126,13 @@ def build_application(config: Config) -> Application:
     pool = create_pool(config.database_url)
 
     async def on_startup(app: Application) -> None:
+        webhook = await app.bot.get_webhook_info()
+        if webhook.url and not os.environ.get("BOT_FORCE_POLLING"):
+            # il bot gira già su Vercel (Telegram lo chiama): due copie si ruberebbero i messaggi
+            raise StartupError(
+                f"Il bot è già attivo su Vercel ({webhook.url}): questa copia non parte. "
+                "Cancella questo servizio (per esempio su Railway)."
+            )
         try:
             await pool.open(wait=True, timeout=30)
         except PoolTimeout as exc:
@@ -182,7 +190,7 @@ def main() -> None:
         config = Config.from_env()
     except ConfigError as exc:
         setup_logging("INFO")
-        log.error("Configurazione non valida: %s (Railway → Variables)", exc)
+        log.error("Configurazione non valida: %s (variabili del server)", exc)
         raise SystemExit(1) from None
     setup_logging(config.log_level)
     log.info("Avvio del bot…")
@@ -190,7 +198,7 @@ def main() -> None:
         app = build_application(config)
         app.run_polling(allowed_updates=Update.ALL_TYPES)
     except InvalidToken:
-        log.error("TELEGRAM_BOT_TOKEN non valido: copia di nuovo il token da @BotFather (Railway → Variables).")
+        log.error("TELEGRAM_BOT_TOKEN non valido: copia di nuovo il token da @BotFather (variabili del server).")
         raise SystemExit(1) from None
     except StartupError as exc:
         log.error("%s", exc)

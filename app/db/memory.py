@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import fields as dataclass_fields
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -52,6 +52,9 @@ class InMemoryRepository:
         self.opt_out: list[tuple[str | None, str | None]] = []
         self.email_sends: list[dict[str, Any]] = []
         self.heartbeats: list[datetime] = []
+        self.runtime: dict[str, dict[str, Any]] = {}
+        self.user_states: dict[int, dict[str, Any]] = {}
+        self.secrets: dict[str, str] = {}
         self.bot_started_at: datetime | None = None
         self.events: list[dict[str, Any]] = []
         self.search_runs: dict[str, dict[str, Any]] = {}
@@ -358,6 +361,39 @@ class InMemoryRepository:
         self.heartbeats.append(now)
         if started:
             self.bot_started_at = now
+
+    # Memoria del bot (modalità senza server)
+    async def get_runtime(self, key: str) -> Any:
+        return self.runtime.get(key, {}).get("value")
+
+    async def set_runtime(self, key: str, value: Any) -> None:
+        self.runtime.setdefault(key, {})["value"] = value
+
+    async def delete_runtime(self, key: str) -> None:
+        self.runtime.pop(key, None)
+
+    async def acquire_lease(self, key: str, seconds: int) -> bool:
+        row = self.runtime.setdefault(key, {})
+        now = datetime.now(UTC)
+        if row.get("expires_at") and row["expires_at"] > now:
+            return False
+        row["expires_at"] = now + timedelta(seconds=seconds)
+        return True
+
+    async def release_lease(self, key: str) -> None:
+        self.runtime.setdefault(key, {})["expires_at"] = None
+
+    async def all_user_states(self) -> dict[int, dict[str, Any]]:
+        return {k: dict(v) for k, v in self.user_states.items()}
+
+    async def save_user_state(self, telegram_user_id: int, data: dict[str, Any]) -> None:
+        if data:
+            self.user_states[telegram_user_id] = dict(data)
+        else:
+            self.user_states.pop(telegram_user_id, None)
+
+    async def vault_secret(self, name: str) -> str | None:
+        return self.secrets.get(name)
 
     async def recent_details_runs(self, limit: int) -> list[int]:
         runs = [

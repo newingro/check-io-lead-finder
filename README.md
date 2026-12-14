@@ -54,25 +54,20 @@ rilegge ogni 5 minuti e avvisa su Telegram cosa è cambiato. Non serve ripubblic
 2. Apri **SQL Editor**, incolla il contenuto di `supabase/migrations/20261123090000_fondamenta.sql` ed esegui.
 3. **Project Settings → Database → Connection string**: copia la stringa in modalità
    **Session pooler** e sostituisci `[YOUR-PASSWORD]` con la password del database.
-   Questo valore va in `DATABASE_URL` su Railway (mai in chat).
+   Questo valore va in `DATABASE_URL` nelle variabili del server (mai in chat).
 
 Tutte le tabelle hanno la sicurezza per righe attiva: le chiavi pubbliche di Supabase non vedono nulla.
 
-### 2. Server (Google Cloud, macchina gratuita)
+### 2. Server (Vercel, gratis, senza macchina accesa)
 
-Dal 4/12/2026 il bot gira su una macchina e2-micro gratuita di Google Cloud: guida passo passo in
-`docs/server-google-cloud.md` (installazione con un comando: `deploy/gcp/setup.sh`, aggiornamento
-automatico da GitHub ogni 5 minuti). Le istruzioni Railway qui sotto restano solo come riferimento.
+Dal 14/12/2026 il bot non è più un programma sempre acceso (Railway si è fermato il 4/12):
+- Telegram chiama `api/telegram.py` a ogni messaggio o pulsante (webhook);
+- Supabase chiama `api/tick.py` ogni 5 minuti (pg_cron): segnale di vita, giri programmati,
+  giri chiesti con /cerca, avvisi sulle impostazioni, pulizia notturna.
 
-#### Railway (non più usato)
-
-1. Su railway.app: **New Project → Deploy from GitHub repo** e scegli questo repository.
-2. Nel servizio, scheda **Variables**, aggiungi:
-   - `TELEGRAM_BOT_TOKEN`: il token di @BotFather
-   - `DATABASE_URL`: la stringa del punto 1
-   - `OWNER_SETUP_CODE`: il tuo codice segreto di primo avvio
-3. Railway installa e avvia il bot da solo (`python -m app.main`) e lo riavvia se si ferma.
-   Deve esserci **una sola copia** del bot in esecuzione.
+Guida completa in `docs/server-vercel.md`. Le chiavi stanno solo nelle variabili del progetto Vercel
+(`check-io-bot` → Settings → Environment Variables), mai nel codice o in chat. Deve esserci **una sola
+copia** del bot: con il webhook attivo, `python -m app.main` (modalità sempre accesa) non va avviato.
 
 Variabili facoltative: `TIMEZONE` (predefinito `Europe/Rome`), `SETTINGS_POLL_SECONDS` (300),
 `LINK_CODE_TTL_MINUTES` (15), `LOG_LEVEL` (INFO).
@@ -143,7 +138,7 @@ anche senza `GOOGLE_TEXT_SEARCH_USD_PER_1000`. Con 0 e senza prezzo la ricerca G
 **Tetti di spesa**: prima di ogni ricerca e di ogni chiamata AI si controlla la spesa del mese contro i tetti
 del gestionale. Consiglio: imposta anche un limite di richieste al giorno nella console di Google Cloud.
 
-**Variabili su Railway** (mai in chat): `GOOGLE_MAPS_API_KEY`, `GOOGLE_TEXT_SEARCH_USD_PER_1000` (prezzo dello SKU
+**Variabili del server** (mai in chat): `GOOGLE_MAPS_API_KEY`, `GOOGLE_TEXT_SEARCH_USD_PER_1000` (prezzo dello SKU
 «Text Search Enterprise + Atmosphere» dalla pagina prezzi di Google), `ANTHROPIC_API_KEY`; facoltative
 `CLAUDE_MODEL` (predefinito `claude-opus-5-5`), `CLAUDE_EFFORT` (predefinito `medium`), `EUR_PER_USD`
 (predefinito 1: un dollaro contato come un euro).

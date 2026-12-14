@@ -6,6 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
+import psycopg
 from psycopg import errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -544,6 +545,65 @@ class PostgresRepository:
                 "started_at = case when %s then now() else bot_heartbeat.started_at end",
                 (started, started),
             )
+
+    # ── Memoria del bot (modalità senza server) ─────────────
+    async def get_runtime(self, key: str) -> Any:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("select value from bot_runtime where key = %s", (key,))
+            row = await cur.fetchone()
+        return row["value"] if row else None
+
+    async def set_runtime(self, key: str, value: Any) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "insert into bot_runtime (key, value, updated_at) values (%s, %s, now()) "
+                "on conflict (key) do update set value = excluded.value, updated_at = now()",
+                (key, Jsonb(value)),
+            )
+
+    async def delete_runtime(self, key: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute("delete from bot_runtime where key = %s", (key,))
+
+    async def acquire_lease(self, key: str, seconds: int) -> bool:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "insert into bot_runtime (key, expires_at, updated_at) values (%s, now() + make_interval(secs => %s), now()) "
+                "on conflict (key) do update set expires_at = excluded.expires_at, updated_at = now() "
+                "where bot_runtime.expires_at is null or bot_runtime.expires_at < now() returning key",
+                (key, seconds),
+            )
+            return await cur.fetchone() is not None
+
+    async def release_lease(self, key: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute("update bot_runtime set expires_at = null, updated_at = now() where key = %s", (key,))
+
+    async def all_user_states(self) -> dict[int, dict[str, Any]]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("select telegram_user_id, data from bot_user_state")
+            rows = await cur.fetchall()
+        return {int(row["telegram_user_id"]): dict(row["data"] or {}) for row in rows}
+
+    async def save_user_state(self, telegram_user_id: int, data: dict[str, Any]) -> None:
+        async with self.pool.connection() as conn:
+            if data:
+                await conn.execute(
+                    "insert into bot_user_state (telegram_user_id, data, updated_at) values (%s, %s, now()) "
+                    "on conflict (telegram_user_id) do update set data = excluded.data, updated_at = now()",
+                    (telegram_user_id, Jsonb(data)),
+                )
+            else:
+                await conn.execute("delete from bot_user_state where telegram_user_id = %s", (telegram_user_id,))
+
+    async def vault_secret(self, name: str) -> str | None:
+        async with self.pool.connection() as conn:
+            try:
+                cur = await conn.execute("select decrypted_secret from vault.decrypted_secrets where name = %s", (name,))
+            except psycopg.Error:
+                return None
+            row = await cur.fetchone()
+        return str(row["decrypted_secret"]) if row and row["decrypted_secret"] else None
 
     async def recent_details_runs(self, limit: int) -> list[int]:
         async with self.pool.connection() as conn:

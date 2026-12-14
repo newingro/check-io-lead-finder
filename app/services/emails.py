@@ -13,7 +13,8 @@ Controlli prima di mettere in coda: indirizzo mai contattato (registro email_sen
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from app.ai.client import AIError, BudgetExceeded, ClaudeJSON
@@ -85,7 +86,10 @@ class EmailQueueService:
                 pass
         return ("", problems) if problems else (note, [])
 
-    async def fill(self, report: RoundReport, settings: Settings, now: datetime) -> None:
+    async def fill(
+        self, report: RoundReport, settings: Settings, now: datetime, *, deadline: datetime | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         """Mette in coda le nuove email del giro (mai oltre due giorni di invii in attesa)."""
         if settings.email_daily_limit <= 0:
             return
@@ -98,6 +102,9 @@ class EmailQueueService:
         ]
         for prop in candidates:
             if report.emails_queued >= room:
+                break
+            if deadline is not None and (clock or (lambda: datetime.now(UTC)))() >= deadline:
+                report.unfinished = True
                 break
             try:
                 note, problems = await self.write_note(prop)

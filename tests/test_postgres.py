@@ -364,3 +364,40 @@ async def test_segnale_di_vita_e_quota_google_sul_database(repo):
     )
     assert await repository.google_quota_hit(since)
     assert await repository.month_google_requests(since) == 1
+
+
+async def test_memoria_del_bot_senza_server_sul_database(repo):
+    """Tabelle della modalità senza server: memoria, turno di lavoro, dati delle persone, segreti del Vault."""
+    repository, url = repo
+    assert await repository.get_runtime("giro_richiesto") is None
+    await repository.set_runtime("giro_richiesto", {"trigger": "avviato da Matteo", "member_id": None})
+    await repository.set_runtime("giro_richiesto", {"trigger": "di nuovo", "member_id": None})
+    assert await repository.get_runtime("giro_richiesto") == {"trigger": "di nuovo", "member_id": None}
+    await repository.delete_runtime("giro_richiesto")
+    assert await repository.get_runtime("giro_richiesto") is None
+
+    assert await repository.acquire_lease("giro_in_corso", 60)
+    assert not await repository.acquire_lease("giro_in_corso", 60)
+    await repository.release_lease("giro_in_corso")
+    assert await repository.acquire_lease("giro_in_corso", 60)
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("update bot_runtime set expires_at = now() - interval '1 second' where key = 'giro_in_corso'")
+    assert await repository.acquire_lease("giro_in_corso", 60)  # turno scaduto: si riprende
+
+    await repository.save_user_state(42, {"modifica": "testo"})
+    await repository.save_user_state(42, {"modifica": "testo nuovo"})
+    assert await repository.all_user_states() == {42: {"modifica": "testo nuovo"}}
+    await repository.save_user_state(42, {})
+    assert await repository.all_user_states() == {}
+
+    assert await repository.vault_secret("checkio_bot_tick") is None  # niente Vault: si usa la variabile del server
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("create schema if not exists vault")
+        conn.execute("create table vault.decrypted_secrets (name text, decrypted_secret text)")
+        conn.execute("insert into vault.decrypted_secrets values ('checkio_bot_tick', 'segreto-di-prova')")
+        rls = conn.execute(
+            "select relrowsecurity from pg_class where relname in ('bot_runtime', 'bot_user_state')"
+        ).fetchall()
+    assert rls == [(True,), (True,)]
+    assert await repository.vault_secret("checkio_bot_tick") == "segreto-di-prova"
+    assert await repository.get_runtime("giro_in_corso") is None  # la connessione resta usabile dopo l'errore

@@ -229,6 +229,7 @@ async def _set_paused(update: Update, context: ContextTypes.DEFAULT_TYPE, member
     watcher: SettingsWatcher = deps(context)["watcher"]
     state, changed = await control.set_paused(member, paused)
     watcher.acknowledge_state(state)
+    await watcher.persist()
     if not changed:
         await reply(update, "I giri sono già in pausa." if paused else "I giri sono già attivi.")
         return
@@ -258,6 +259,7 @@ async def modalita(update: Update, context: ContextTypes.DEFAULT_TYPE, member: L
     watcher: SettingsWatcher = deps(context)["watcher"]
     state, changed = await control.set_mode(member, mode)
     watcher.acknowledge_state(state)
+    await watcher.persist()
     if not changed:
         await reply(update, f"La modalità è già: {mode}.")
         return

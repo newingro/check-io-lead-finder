@@ -35,7 +35,7 @@ export default async function OverviewPage() {
         ) : bot.kind === "spento" ? (
           <Notice tone="error">
             <strong>Il bot sembra spento</strong>: ultimo segnale il {formatDateTime(bot.since)}. Niente giri, schede né risposte su
-            Telegram finché non riparte. {isOwner ? "Controlla il servizio su Railway (Deployments → stato e log) e riavvialo." : "Avvisa il titolare."}
+            Telegram finché non riparte. {isOwner ? "Controlla il progetto check-io-bot su Vercel (Logs) e il controllo ogni 5 minuti su Supabase (Integrations → Cron)." : "Avvisa il titolare."}
           </Notice>
         ) : (
           <Notice tone="info">Stato del bot non ancora disponibile: compare dopo il prossimo avvio del bot.</Notice>

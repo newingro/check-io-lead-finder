@@ -1,7 +1,7 @@
 """Configurazione letta dalle variabili d'ambiente del server.
 
 Nessun segreto è scritto nel codice: token e connessioni si inseriscono
-nelle variabili del server (Railway → Variables).
+nelle variabili del server (Vercel → Settings → Environment Variables).
 """
 
 from __future__ import annotations

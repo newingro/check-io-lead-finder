@@ -45,6 +45,7 @@ PAGES_PER_SEARCH = 1
 DETAILS_QUERY = "dettagli scheda"  # lettura della scheda singola durante un giro
 TEST_QUERY = "prova recensioni"  # prova da una richiesta (all'avvio o con /verifica recensioni)
 DETAILS_WINDOW = 5  # se nelle ultime 5 letture nessuna ha portato recensioni, non si legge più
+CONTINUE_NOTE = "Tempo del controllo finito: il giro continua da solo al prossimo controllo (entro 5 minuti)."
 
 
 class Notifier(Protocol):
@@ -84,6 +85,7 @@ class RoundReport:
     google_day_used: int = 0
     google_day_limit: int = 0
     google_blocked: bool = False
+    unfinished: bool = False  # fermato dal tempo massimo: continua al controllo dopo
     notes: list[str] = field(default_factory=list)
 
 
@@ -226,24 +228,39 @@ class RoundService:
     def page_cost(self) -> Decimal:
         return (self.price or Decimal(0)) / Decimal(1000) * self.eur_per_usd
 
-    async def run(self, trigger: str) -> RoundReport | None:
-        """Esegue un giro. None se ce n'è già uno in corso."""
+    async def run(
+        self, trigger: str, *, search: bool = True, deadline: datetime | None = None, notify: bool = True,
+        cards_limit: int | None = None,
+    ) -> RoundReport | None:
+        """Esegue un giro. None se ce n'è già uno in corso.
+
+        Senza server (Vercel) ogni chiamata ha un tempo massimo: con `deadline` il giro si ferma in modo
+        ordinato (report.unfinished) e la chiamata dopo lo continua con search=False e le schede rimaste.
+        """
         if self.lock.locked():
             return None
         async with self.lock:
             try:
-                report = await self._run(trigger)
+                report = await self._run(trigger, search=search, deadline=deadline, cards_limit=cards_limit)
             except Exception as exc:  # noqa: BLE001 - il titolare deve saperlo, il bot resta acceso
                 log.exception("Giro interrotto")
                 report = RoundReport(trigger=trigger, started_at=self.clock())
                 report.notes.append(f"Giro interrotto da un errore imprevisto ({exc.__class__.__name__}). Riprovo al prossimo giro.")
-        try:
-            await self.notifier.notify_owners(format_report(report, self.timezone))
-        except Exception:  # noqa: BLE001 - il riepilogo non deve far fallire il giro
-            log.exception("Riepilogo del giro non inviato")
+        if report.unfinished and CONTINUE_NOTE not in report.notes:
+            report.notes.append(CONTINUE_NOTE)
+        if notify:
+            try:
+                await self.notifier.notify_owners(format_report(report, self.timezone))
+            except Exception:  # noqa: BLE001 - il riepilogo non deve far fallire il giro
+                log.exception("Riepilogo del giro non inviato")
         return report
 
-    async def _run(self, trigger: str) -> RoundReport:
+    def _late(self, deadline: datetime | None) -> bool:
+        return deadline is not None and self.clock() >= deadline
+
+    async def _run(
+        self, trigger: str, *, search: bool = True, deadline: datetime | None = None, cards_limit: int | None = None,
+    ) -> RoundReport:
         now = self.clock()
         settings = await self.repo.get_settings()
         state = await self.repo.get_state()
@@ -262,9 +279,11 @@ class RoundService:
         day = await daily_status(self.repo, settings, now)
         report.google_day_limit = day.limit
 
-        # 1. Ricerca
-        if self.places is None:
-            report.notes.append("Ricerca su Google spenta: manca GOOGLE_MAPS_API_KEY nelle variabili di Railway.")
+        # 1. Ricerca (non nei seguiti di un giro già iniziato)
+        if not search:
+            pass
+        elif self.places is None:
+            report.notes.append("Ricerca su Google spenta: manca GOOGLE_MAPS_API_KEY nelle variabili del server (Vercel → Settings → Environment Variables).")
         elif self.price is None and settings.google_monthly_requests <= 0:
             report.notes.append(
                 "Ricerca su Google spenta: nel gestionale (Impostazioni) imposta il massimo di richieste Google al mese "
@@ -278,6 +297,8 @@ class RoundService:
                 report.notes.append("Nessuna zona attiva da cercare: impostala dal gestionale (Zone).")
             failures = 0
             for target in targets:
+                if self._late(deadline):
+                    break  # tempo del controllo quasi finito: le ricerche rimaste al prossimo giro
                 if day.exhausted():
                     report.google_blocked = True
                     report.notes.append(day.note())
@@ -370,12 +391,15 @@ class RoundService:
 
         # 3. Analisi
         if self.analysis is None:
-            report.notes.append("Analisi AI spenta: manca ANTHROPIC_API_KEY nelle variabili di Railway.")
+            report.notes.append("Analisi AI spenta: manca ANTHROPIC_API_KEY nelle variabili del server (Vercel → Settings → Environment Variables).")
         else:
             queue_size = max(settings.cards_per_run * 3, len(reviews), 10)
             queue = await self.repo.properties_by_status("nuovo", queue_size)
             queue.sort(key=lambda p: p.id not in reviews)  # prima quelle appena trovate
             for prop in queue:
+                if self._late(deadline):
+                    report.unfinished = True
+                    break
                 prop_reviews = reviews.get(prop.id)
                 if prop_reviews is None and details_ok and wants_details(prop) and budget.can_spend():
                     # rimasta in coda da un giro precedente: si rileggono le recensioni (una richiesta)
@@ -393,15 +417,18 @@ class RoundService:
                     report.ai_errors += 1
 
         # 4. Schede a chi è di turno
-        if self.messages is not None:
+        cards = settings.cards_per_run if cards_limit is None else max(0, cards_limit)
+        if self.messages is not None and cards > 0 and not self._late(deadline):
             await self.propose(
-                report, settings.min_score, settings.cards_per_run, state.mode, now,
-                budget=budget if details_ok else None,
+                report, settings.min_score, cards, state.mode, now,
+                budget=budget if details_ok else None, deadline=deadline,
             )
+        elif self._late(deadline):
+            report.unfinished = True
 
         # 5. Email in coda per il gestionale (strutture senza cellulare)
-        if self.emails is not None:
-            await self.emails.fill(report, settings, now)
+        if self.emails is not None and not self._late(deadline):
+            await self.emails.fill(report, settings, now, deadline=deadline, clock=self.clock)
 
         _, month_ai = await self.repo.month_costs(since)
         report.month_search = budget.month_search
@@ -513,7 +540,7 @@ class RoundService:
 
     async def propose(
         self, report: RoundReport, min_score: int, limit: int, mode: str, now: datetime,
-        budget: GoogleBudget | None = None,
+        budget: GoogleBudget | None = None, deadline: datetime | None = None,
     ) -> None:
         """Schede a chi è di turno. Con `budget` (la scheda singola manda le recensioni) prima di scrivere
         i messaggi si leggono le recensioni della candidata e si rifà l'analisi."""
@@ -528,6 +555,9 @@ class RoundService:
         load = await self.repo.open_assignments()
         for prop in candidates:
             if report.proposed >= limit:
+                break
+            if self._late(deadline):
+                report.unfinished = True
                 break
             if budget is not None and self.analysis is not None and wants_details(prop) and budget.can_spend():
                 found = await self._read_details(prop, budget, report)
