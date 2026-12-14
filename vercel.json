@@ -7,11 +7,11 @@
   "functions": {
     "api/telegram.py": {
       "maxDuration": 300,
-      "excludeFiles": "{admin,tests,docs,scripts,deploy,supabase,.venv}/**"
+      "excludeFiles": "{admin,tests,scripts,deploy,supabase,.venv}/**"
     },
     "api/tick.py": {
       "maxDuration": 300,
-      "excludeFiles": "{admin,tests,docs,scripts,deploy,supabase,.venv}/**"
+      "excludeFiles": "{admin,tests,scripts,deploy,supabase,.venv}/**"
     }
   }
 }

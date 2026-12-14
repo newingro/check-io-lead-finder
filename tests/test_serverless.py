@@ -178,3 +178,21 @@ async def test_giro_gia_in_corso_non_ne_parte_un_altro():
     await repo.acquire_lease(leads.ROUND_LEASE, 60)
     assert await maybe_round(rt, datetime(2026, 12, 14, 10, 0, tzinfo=UTC)) == "giro già in corso"
     assert rounds.calls == [] and await repo.get_runtime(leads.ROUND_REQUEST)
+
+
+def test_i_file_letti_dal_bot_restano_nella_pubblicazione():
+    """vercel.json non deve escludere file che il bot legge (offerta per Claude, elenco OpenStreetMap)."""
+    import json
+    from pathlib import Path
+
+    from app.ai.prompts import OFFER_PATH
+    from app.integrations.osm import DATA_FILE
+
+    root = Path(__file__).resolve().parent.parent
+    config = json.loads((root / "vercel.json").read_text())
+    for function in config["functions"].values():
+        excluded = function.get("excludeFiles", "").strip("{}/*").split(",")
+        for needed in (OFFER_PATH, DATA_FILE):
+            top = needed.relative_to(root).parts[0]
+            assert top not in [e.strip("{}/* ") for e in excluded], f"{top} escluso ma serve al bot"
+    assert OFFER_PATH.exists()
