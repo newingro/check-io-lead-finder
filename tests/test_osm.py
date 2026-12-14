@@ -241,3 +241,23 @@ async def test_stesso_cin_sul_sito_e_un_doppione_e_il_giro_non_si_ferma():
     assert (await repo.get_property(first_id)).status == "nuovo"
     await service.check_site(broken_id)  # sito irraggiungibile: nessun errore
     assert (await repo.get_property(broken_id)).status == "nuovo"
+
+
+async def test_strutture_rimaste_in_coda_senza_sito_controllato_si_controllano_prima_dell_analisi():
+    from app.domain.dedupe import Candidate, fingerprints
+
+    repo, _ = await make_repo(searches_per_run=0)
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, text="<p>CIN IT047023C2ABCDEFGH</p>", headers={"content-type": "text/html"})
+
+    left = Candidate(name="Casa Rimasta", website="https://rimasta.example.it/", phone="+39 333 765 4321",
+                     latitude=44.12, longitude=10.63)
+    pid = await repo.insert_property(left, fingerprints(left), cell="x", provincia="047", zone="Pistoia", query="q")
+    service, _ = make_round(repo, None, FakeAnthropic())
+    service.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    await service.run("prova")
+    prop = await repo.get_property(pid)
+    assert seen and prop.website_check and prop.cin == "IT047023C2ABCDEFGH" and prop.status != "nuovo"

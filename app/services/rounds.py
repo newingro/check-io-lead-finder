@@ -425,6 +425,15 @@ class RoundService:
                 if self._late(deadline):
                     report.unfinished = True
                     break
+                if prop.website and prop.website_check is None and self.http is not None and prop.id not in reviews:
+                    # rimasta in coda senza il controllo del sito (giro interrotto): si legge adesso
+                    try:
+                        await self.check_site(prop.id)
+                    except Exception:  # noqa: BLE001
+                        log.exception("Controllo del sito non riuscito (%s)", prop.id)
+                    prop = await self.repo.get_property(prop.id) or prop
+                    if prop.status != "nuovo":
+                        continue  # doppione o non contattare
                 prop_reviews = reviews.get(prop.id)
                 if prop_reviews is None and details_ok and wants_details(prop) and budget.can_spend():
                     # rimasta in coda da un giro precedente: si rileggono le recensioni (una richiesta)
