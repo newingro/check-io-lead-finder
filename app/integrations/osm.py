@@ -27,6 +27,7 @@ OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 )
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 USER_AGENT = "lead-finder-bot/1.0 (strutture ricettive; uso leggero)"
@@ -154,25 +155,30 @@ class OsmClient:
             host = httpx.URL(url).host
             try:
                 response = await self._http.post(
-                    url, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT
+                    url, data={"data": query}, headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+                    timeout=TIMEOUT, follow_redirects=False,  # un rinvio trasformerebbe la ricerca in una pagina web
                 )
             except httpx.HTTPError as exc:
-                problems.append(f"{host}: {exc.__class__.__name__}")
+                problems.append(f"{host}: {exc.__class__.__name__} {str(exc)[:80]}".strip())
                 continue
             if response.status_code != 200:
-                problems.append(f"{host}: risposta {response.status_code}")
+                where = response.headers.get("location")
+                problems.append(f"{host}: risposta {response.status_code}" + (f" verso {where[:80]}" if where else ""))
                 continue
             try:
                 data = response.json()
             except ValueError:
-                problems.append(f"{host}: risposta non leggibile")
+                kind = response.headers.get("content-type", "?").split(";")[0]
+                sample = " ".join(response.text[:100].split())
+                problems.append(f"{host}: risposta non leggibile ({kind}: {sample})")
                 continue
             remark = str(data.get("remark") or "")
             if "error" in remark.lower():  # tempo scaduto o memoria finita sul server: risultati incompleti
                 problems.append(f"{host}: {remark[:120]}")
                 continue
             return data
-        raise PlacesError("OpenStreetMap non risponde (" + "; ".join(problems)[:400] + ")")
+        log.warning("Overpass non disponibile: %s", "; ".join(problems))
+        raise PlacesError("OpenStreetMap non risponde (" + "; ".join(problems)[:450] + ")")
 
     async def find(self, query: str) -> SearchResult:
         """Cerca una struttura per nome e località in Italia (Nominatim): una richiesta."""
