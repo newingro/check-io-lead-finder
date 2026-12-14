@@ -23,11 +23,19 @@ Dal 14/12/2026 il bot di CHECK-iO gira su Vercel (piano gratuito) a chiamata, se
 
 ## Fonte delle strutture: OpenStreetMap (gratis)
 Senza `GOOGLE_MAPS_API_KEY` il bot cerca su OpenStreetMap: nessuna chiave, nessuna carta, nessuna spesa.
-- Giri: Overpass API, tutte le strutture ricettive con nome (B&B, affittacamere, case vacanze, chalet)
-  della cella; hotel, ostelli e campeggi non si cercano. Se un server è occupato si prova il successivo.
-- /analizza: Nominatim, ricerca per nome e comune.
+- **Elenco mensile**: il 3 di ogni mese GitHub (`.github/workflows/strutture-osm.yml`) scarica da
+  Geofabrik le aree delle zone attive (oggi «centro», dove sono le province toscane), tiene B&B,
+  affittacamere, case vacanze e chalet con nome e salva `app/data/osm_strutture.json.gz`; il bot si
+  ripubblica da solo. Si può far partire anche a mano: GitHub → Actions → «Strutture da OpenStreetMap»
+  → Run workflow. Zone fuori dal centro Italia: aggiungere l'area (`nord-ovest`, `nord-est`, `sud`,
+  `isole`) alla riga `AREE` del file.
+- **Giri**: il bot cerca nell'elenco (istantaneo). Solo se l'elenco manca usa i server pubblici Overpass,
+  spesso sovraccarichi.
+- **/analizza**: prima l'elenco per nome e comune, poi Nominatim.
 - Niente recensioni né voti: il punteggio si basa su sito, annunci, CIN e canali.
-- I massimi del gestionale (ricerche al giorno e al mese) restano: servono a non pesare sui server pubblici.
+- Dicembre 2026, 7 province toscane: 1.349 strutture, 254 con cellulare, 259 con email, 577 con sito.
+- La stessa struttura può comparire due volte sulla mappa: se il sito mostra un CIN già in memoria,
+  la seconda si archivia come «doppione».
 Con `GOOGLE_MAPS_API_KEY` il bot torna a Google Places (a pagamento oltre 1.000 richieste al mese).
 
 ## Variabili del progetto Vercel `check-io-bot`
