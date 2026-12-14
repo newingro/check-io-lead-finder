@@ -19,10 +19,10 @@ export default async function SettingsPage() {
           {googleUsed !== null ? (
             <div className="mb-6">
               <Notice tone="info">
-                Richieste a Google questo mese: <strong className="tabular-nums">{googleUsed}</strong>
+                Ricerche questo mese (OpenStreetMap, gratis): <strong className="tabular-nums">{googleUsed}</strong>
                 {settings.google_monthly_requests > 0
                   ? ` su ${settings.google_monthly_requests} (massimo impostato).`
-                  : " — nessun massimo impostato: senza massimo e senza prezzo sul server la ricerca Google resta spenta."}
+                  : " — nessun massimo mensile impostato."}
               </Notice>
             </div>
           ) : null}

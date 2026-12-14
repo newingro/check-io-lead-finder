@@ -67,6 +67,8 @@ def card_text(prop: Property, mode: str, assignee: str | None = None, status_not
             contacts.append(f'<a href="{e(prop.listing_urls[key])}">{label}</a>')
     if prop.listing_urls.get("google_maps"):
         contacts.append(f'<a href="{e(prop.listing_urls["google_maps"])}">Google Maps</a>')
+    if prop.listing_urls.get("openstreetmap"):
+        contacts.append(f'<a href="{e(prop.listing_urls["openstreetmap"])}">Mappa</a>')
     if contacts:
         lines.append(" · ".join(contacts))
     proof = short_term_proof(prop.cin, prop.listing_urls)

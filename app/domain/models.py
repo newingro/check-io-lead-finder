@@ -78,6 +78,7 @@ STATUSES = (
     "richiamare", "risposto", "trattativa", "cliente", "perso", "errore",
 )
 PLATFORM_NAMES = {"booking": "Booking", "airbnb": "Airbnb", "vrbo": "Vrbo", "trivago": "Trivago", "expedia": "Expedia"}
+MAP_LINKS = ("google_maps", "openstreetmap")  # link alla mappa: non sono annunci di affitto
 
 
 def short_term_proof(cin: str | None, listing_urls: dict[str, str] | None) -> list[str]:

@@ -67,13 +67,13 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsInput; c
           <p className="hint">Uno per riga.</p>
         </div>
         <div>
-          <label className="label" htmlFor="search_queries">Ricerche su Google</label>
+          <label className="label" htmlFor="search_queries">Parole di ricerca (solo con Google)</label>
           <textarea id="search_queries" name="search_queries" rows={6} defaultValue={settings.search_queries.join("\n")} className="input" />
-          <p className="hint">Una per riga, per esempio &quot;casa vacanze&quot;.</p>
+          <p className="hint">Una per riga, per esempio &quot;casa vacanze&quot;. Con OpenStreetMap (fonte attuale, gratis) non servono: ogni ricerca prende tutte le strutture della cella.</p>
         </div>
         <NumberField name="min_score" label="Punteggio minimo (0–100)" hint="Sotto questo valore la struttura viene scartata." min={0} max={100} value={settings.min_score} disabled={disabled} />
         <NumberField name="cards_per_run" label="Schede per giro" min={1} max={50} value={settings.cards_per_run} disabled={disabled} />
-        <NumberField name="searches_per_run" label="Ricerche Google per giro" hint="Ogni ricerca è una cella del radar con una parola: costa, quindi parti basso (0 = nessuna ricerca)." min={0} max={50} value={settings.searches_per_run} disabled={disabled} />
+        <NumberField name="searches_per_run" label="Ricerche per giro" hint="Ogni ricerca è una cella del radar. Con OpenStreetMap è gratis: tienilo comunque basso per non pesare sui server pubblici (0 = nessuna ricerca)." min={0} max={50} value={settings.searches_per_run} disabled={disabled} />
       </fieldset>
 
       <fieldset disabled={disabled} className="card grid gap-5 p-6 sm:grid-cols-2">
@@ -128,8 +128,8 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsInput; c
         <NumberField name="monthly_search_budget_eur" label="Tetto mensile ricerche (€)" min={0} max={10000} step={0.01} value={settings.monthly_search_budget_eur} disabled={disabled} />
         <NumberField
           name="google_monthly_requests"
-          label="Massimo richieste Google al mese"
-          hint="Le richieste gratuite di Google: pagina prezzi di Google Maps Platform → Places API → «Text Search Enterprise + Atmosphere» → richieste gratuite al mese. Raggiunto il numero il bot si ferma da solo. 0 = ricerca solo col prezzo impostato sul server."
+          label="Massimo ricerche al mese"
+          hint="Raggiunto il numero il bot si ferma da solo fino al mese dopo. Con OpenStreetMap (fonte attuale) è gratis. Solo se un giorno si usa Google: le sue richieste gratuite sono 1.000 al mese, oltre si paga."
           min={0}
           max={1000000}
           value={settings.google_monthly_requests}
@@ -137,8 +137,8 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsInput; c
         />
         <NumberField
           name="google_daily_requests"
-          label="Massimo richieste Google al giorno"
-          hint="La quota giornaliera del progetto Google Cloud (oggi circa 100): conta i giri programmati e le /cerca di tutti. Raggiunta, le ricerche si fermano fino alla mattina dopo verso le 9 (quando Google azzera la quota). 0 = nessun limite giornaliero."
+          label="Massimo ricerche al giorno"
+          hint="Conta i giri programmati e le /cerca di tutti. Raggiunto, le ricerche si fermano fino alla mattina dopo verso le 9. 0 = nessun limite giornaliero."
           min={0}
           max={100000}
           value={settings.google_daily_requests}

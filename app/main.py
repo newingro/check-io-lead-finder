@@ -18,6 +18,7 @@ from app.config import Config, ConfigError
 from app.db.postgres import PostgresRepository, create_pool
 from app.domain.models import LeadFinder
 from app.integrations.google_places import PlacesClient
+from app.integrations.osm import OsmClient
 from app.services.analysis import AnalysisService
 from app.services.control import ControlService
 from app.services.emails import EmailQueueService
@@ -77,7 +78,8 @@ async def set_member_commands(app: Application, member: LeadFinder) -> None:
 def build_lead_services(app: Application, config: Config, repo: PostgresRepository) -> dict:
     """Ricerca, analisi e messaggi: si accendono solo con le chiavi nelle variabili del server."""
     http = httpx.AsyncClient(timeout=15, follow_redirects=True, max_redirects=3)
-    places = PlacesClient(config.google_maps_api_key, http) if config.google_maps_api_key else None
+    # Google solo con la chiave; altrimenti OpenStreetMap (gratis, senza chiave né carta)
+    places = PlacesClient(config.google_maps_api_key, http) if config.google_maps_api_key else OsmClient(http)
     analysis = messages = anthropic_client = None
     emails = None
     if config.anthropic_api_key:
@@ -104,9 +106,9 @@ def build_lead_services(app: Application, config: Config, repo: PostgresReposito
         emails=emails,
     )
     log.info(
-        "Ricerca Google: %s · prezzo: %s · analisi AI: %s (%s)",
-        "attiva" if places else "spenta (manca GOOGLE_MAPS_API_KEY)",
-        "impostato" if config.google_search_usd_per_1000 else "mancante (GOOGLE_TEXT_SEARCH_USD_PER_1000)",
+        "Ricerche: %s · prezzo: %s · analisi AI: %s (%s)",
+        places.name,
+        "impostato" if config.google_search_usd_per_1000 else "nessuno (Google non usato o senza prezzo)",
         "attiva" if analysis else "spenta (manca ANTHROPIC_API_KEY)",
         config.claude_model,
     )

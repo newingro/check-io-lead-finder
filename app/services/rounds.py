@@ -85,6 +85,7 @@ class RoundReport:
     google_day_used: int = 0
     google_day_limit: int = 0
     google_blocked: bool = False
+    source: str = "Google"  # fonte delle ricerche: Google o OpenStreetMap
     unfinished: bool = False  # fermato dal tempo massimo: continua al controllo dopo
     notes: list[str] = field(default_factory=list)
 
@@ -147,14 +148,17 @@ def euro(value: Decimal) -> str:
 def format_report(r: RoundReport, timezone: ZoneInfo) -> str:
     when = r.started_at.astimezone(timezone).strftime("%H:%M")
     lines = [f"🛰 Giro delle {when} ({r.trigger})"]
-    lines.append(f"🔎 Ricerche Google: {r.searches} ({r.pages} pagine) · strutture trovate {r.results}")
+    google = r.source == "Google"
+    pages = f" ({r.pages} pagine)" if google else ""
+    lines.append(f"🔎 Ricerche {r.source}: {r.searches}{pages} · strutture trovate {r.results}")
     if r.google_limit:
-        lines.append(f"   Richieste Google del mese: {r.google_requests} su {r.google_limit} (gratuite)")
+        lines.append(f"   Richieste {r.source} del mese: {r.google_requests} su {r.google_limit}" + (" (gratuite)" if google else ""))
     if r.google_day_limit:
-        lines.append(f"   Richieste Google di oggi: {r.google_day_used} su {r.google_day_limit} (limite giornaliero)")
+        lines.append(f"   Richieste {r.source} di oggi: {r.google_day_used} su {r.google_day_limit} (limite giornaliero)")
     if r.results:
         lines.append(f"   nuove {r.new} · già in memoria {r.known} · escluse {r.excluded}")
-        lines.append(f"   recensioni ricevute da Google: {r.reviews_text}")
+        if google:
+            lines.append(f"   recensioni ricevute da Google: {r.reviews_text}")
     if r.details_requests:
         lines.append(
             f"   schede singole lette: {r.details_requests} · recensioni trovate {r.details_reviews}"
@@ -169,7 +173,7 @@ def format_report(r: RoundReport, timezone: ZoneInfo) -> str:
         f"   Mese: ricerche {euro(r.month_search)} su {euro(r.search_budget)} · AI {euro(r.month_ai)} su {euro(r.ai_budget)}"
     )
     notes = list(r.notes)
-    if r.results and not r.reviews_text and not r.details_reviews:
+    if google and r.results and not r.reviews_text and not r.details_reviews:
         notes.append(
             "Google non ha mandato recensioni: l'analisi si basa su voto, numero di recensioni, canali e sito. "
             "Per le strutture migliori potete incollarle voi col pulsante «📝 Aggiungi recensioni»."
@@ -255,6 +259,20 @@ class RoundService:
                 log.exception("Riepilogo del giro non inviato")
         return report
 
+    @property
+    def source(self) -> str:
+        return str(getattr(self.places, "name", "Google"))
+
+    @property
+    def paid_source(self) -> bool:
+        """Google si paga oltre la soglia gratuita; OpenStreetMap è gratis."""
+        return bool(getattr(self.places, "paid", True))
+
+    @property
+    def has_details(self) -> bool:
+        """Scheda singola con le recensioni: c'è solo su Google."""
+        return self.places is not None and bool(getattr(self.places, "has_details", True))
+
     def _late(self, deadline: datetime | None) -> bool:
         return deadline is not None and self.clock() >= deadline
 
@@ -273,6 +291,8 @@ class RoundService:
             ai_budget=Decimal(settings.monthly_ai_budget_eur),
         )
         reviews: dict[str, list[dict]] = {}
+        source = self.source
+        report.source = source
         limit = settings.google_monthly_requests
         google_used = await self.repo.month_google_requests(since)
         report.google_limit = limit
@@ -284,7 +304,7 @@ class RoundService:
             pass
         elif self.places is None:
             report.notes.append("Ricerca su Google spenta: manca GOOGLE_MAPS_API_KEY nelle variabili del server (Vercel → Settings → Environment Variables).")
-        elif self.price is None and settings.google_monthly_requests <= 0:
+        elif self.paid_source and self.price is None and settings.google_monthly_requests <= 0:
             report.notes.append(
                 "Ricerca su Google spenta: nel gestionale (Impostazioni) imposta il massimo di richieste Google al mese "
                 "(le gratuite)."
@@ -292,7 +312,9 @@ class RoundService:
         elif settings.searches_per_run <= 0:
             report.notes.append("Ricerche per giro impostate a 0 nel gestionale.")
         else:
-            targets = await self.radar.next_targets(settings.searches_per_run, now)
+            targets = await self.radar.next_targets(
+                settings.searches_per_run, now, queries=getattr(self.places, "queries", None)
+            )
             if not targets:
                 report.notes.append("Nessuna zona attiva da cercare: impostala dal gestionale (Zone).")
             failures = 0
@@ -301,7 +323,7 @@ class RoundService:
                     break  # tempo del controllo quasi finito: le ricerche rimaste al prossimo giro
                 if day.exhausted():
                     report.google_blocked = True
-                    report.notes.append(day.note())
+                    report.notes.append(day.note(source))
                     break
                 max_pages = self.pages_per_search
                 remaining_today = day.remaining()
@@ -311,7 +333,7 @@ class RoundService:
                     max_pages = min(self.pages_per_search, limit - google_used)
                     if max_pages <= 0:
                         report.notes.append(
-                            f"Raggiunte le {limit} richieste Google del mese: ricerche ferme fino al mese prossimo."
+                            f"Raggiunte le {limit} richieste {source} del mese: ricerche ferme fino al mese prossimo."
                         )
                         break
                 if self.price is not None and month_search + self.page_cost * max_pages > report.search_budget:
@@ -337,7 +359,7 @@ class RoundService:
                         report.notes.append(QUOTA_NOTE)
                         break
                     if failures >= 2:
-                        report.notes.append(f"Google non risponde correttamente: {str(exc)[:200]}")
+                        report.notes.append(f"{source} non risponde correttamente: {str(exc)[:200]}")
                         break
                     continue
                 cost = self.page_cost * result.pages
@@ -387,7 +409,7 @@ class RoundService:
             month_search=month_search, search_budget=report.search_budget,
             day_limit=day.limit, day_used=day.used, blocked=day.blocked,
         )
-        details_ok = self.places is not None and await self.details_available()
+        details_ok = self.places is not None and self.has_details and await self.details_available()
 
         # 3. Analisi
         if self.analysis is None:

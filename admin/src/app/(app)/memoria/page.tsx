@@ -15,7 +15,7 @@ export default async function MemoryPage({ searchParams }: { searchParams: Promi
     <>
       <PageHeader
         title="Memoria del radar"
-        description="Ogni struttura trovata resta qui: il radar la riconosce (scheda Google, CIN, telefono, email, nome e indirizzo) e non la ripropone mai come nuova."
+        description="Ogni struttura trovata resta qui: il radar la riconosce (scheda sulla mappa, CIN, telefono, email, nome e indirizzo) e non la ripropone mai come nuova."
       />
       <MemoryView
         summary={summary}

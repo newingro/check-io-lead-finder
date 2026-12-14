@@ -20,7 +20,7 @@ from app.domain.models import Settings
 GOOGLE_TZ = ZoneInfo("America/Los_Angeles")
 
 STOP_NOTE = (
-    "Ricerche su Google ferme per oggi: finita la quota giornaliera ({used} su {limit}). "
+    "Ricerche su {source} ferme per oggi: raggiunto il limite giornaliero ({used} su {limit}). "
     "Riprendono domani mattina verso le 9; intanto schede, email e /analizza con i dati già trovati funzionano."
 )
 QUOTA_NOTE = (
@@ -52,8 +52,8 @@ class DailyGoogle:
     def exhausted(self) -> bool:
         return self.blocked or (self.limit > 0 and self.used >= self.limit)
 
-    def note(self) -> str:
-        return QUOTA_NOTE if self.blocked else STOP_NOTE.format(used=self.used, limit=self.limit)
+    def note(self, source: str = "Google") -> str:
+        return QUOTA_NOTE if self.blocked else STOP_NOTE.format(source=source, used=self.used, limit=self.limit)
 
 
 async def daily_status(repo: Repository, settings: Settings, now: datetime) -> DailyGoogle:

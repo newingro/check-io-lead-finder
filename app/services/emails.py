@@ -22,7 +22,7 @@ from app.ai.guard import allowed_numbers, check_email_note
 from app.ai.prompts import EMAIL_NOTE_SCHEMA, as_prompt, email_note_system
 from app.db.repository import Repository
 from app.domain.dedupe import is_mobile
-from app.domain.models import PLATFORM_NAMES, Property, Settings, short_term_proof
+from app.domain.models import MAP_LINKS, PLATFORM_NAMES, Property, Settings, short_term_proof
 from app.services.messages import message_payload
 
 if TYPE_CHECKING:
@@ -35,8 +35,8 @@ QUEUE_DAYS = 2  # la coda tiene al massimo due giorni di invii
 
 
 def known_platforms(prop: Property) -> list[str]:
-    """Piattaforme di affitto breve su cui sappiamo che la struttura è pubblicata (Google Maps esclusa)."""
-    return [PLATFORM_NAMES.get(key, key) for key in sorted(prop.listing_urls) if key != "google_maps"]
+    """Piattaforme di affitto breve su cui sappiamo che la struttura è pubblicata (mappe escluse)."""
+    return [PLATFORM_NAMES.get(key, key) for key in sorted(prop.listing_urls) if key not in MAP_LINKS]
 
 
 def clean_note(text: str) -> str:

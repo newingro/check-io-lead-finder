@@ -19,7 +19,7 @@ from app.domain.models import LeadFinder, Property
 from app.domain.shifts import day_code
 from app.integrations.website import _CIN
 from app.services.analysis import AnalysisService
-from app.services.keycheck import check_anthropic, check_google, format_statuses, google_mode
+from app.services.keycheck import KeyStatus, check_anthropic, check_google, format_statuses, google_mode
 from app.services.messages import MessageService
 from app.services.pasted import PastedListingService
 from app.services.rounds import DetailsTest, RoundService
@@ -527,11 +527,18 @@ async def apply_reviews(
 async def run_key_check(app: Any) -> str:
     data = app.bot_data
     config = data["config"]
-    statuses = [
-        await check_anthropic(data.get("anthropic"), config.claude_model),
-        await check_google(config.google_maps_api_key, data["http"]),
-    ]
     settings = await data["repo"].get_settings()
+    statuses = [await check_anthropic(data.get("anthropic"), config.claude_model)]
+    if not config.google_maps_api_key:
+        statuses.append(KeyStatus("OpenStreetMap", True, "ricerche gratis, senza chiave (Google non usato)"))
+        await data["repo"].add_audit(
+            None, "bot", "bot", "verifica_chiavi",
+            {s.name: {"ok": s.ok, "esito": s.message} for s in statuses} | {"modello": config.claude_model},
+        )
+        return format_statuses(
+            statuses, f"🔎 Ricerche su OpenStreetMap: al massimo {settings.google_daily_requests} al giorno, nessuna spesa."
+        )
+    statuses.append(await check_google(config.google_maps_api_key, data["http"]))
     price_set = config.google_search_usd_per_1000 is not None
     await data["repo"].add_audit(
         None, "bot", "bot", "verifica_chiavi",
@@ -588,6 +595,11 @@ async def run_details_test(app: Any) -> str:
     rounds: RoundService | None = app.bot_data.get("rounds")
     if rounds is None:
         return "➖ I giri non sono attivi su questo server: nessuna prova fatta."
+    if rounds.places is not None and not rounds.has_details:
+        return (
+            "➖ Le ricerche usano OpenStreetMap, che non ha recensioni: nessuna prova da fare. "
+            "Per le strutture migliori potete incollarle voi col pulsante «📝 Aggiungi recensioni»."
+        )
     result = await rounds.test_details()
     if result.outcome in ("recensioni", "senza_testo", "nessuna", "errore"):
         await app.bot_data["repo"].add_audit(
@@ -601,7 +613,7 @@ async def startup_details_test(app: Any) -> None:
     """Una volta sola: se non c'è ancora nessuna lettura di schede singole, prova con 1 richiesta."""
     try:
         rounds: RoundService | None = app.bot_data.get("rounds")
-        if rounds is None or rounds.places is None or await app.bot_data["repo"].recent_details_runs(1):
+        if rounds is None or not rounds.has_details or await app.bot_data["repo"].recent_details_runs(1):
             return
         text = await run_details_test(app)
         await TelegramNotifier(app.bot, app.bot_data["repo"]).notify_owners(text)
@@ -611,7 +623,9 @@ async def startup_details_test(app: Any) -> None:
 
 async def verifica(update: Update, context: ContextTypes.DEFAULT_TYPE, member: LeadFinder) -> None:
     if context.args and context.args[0].casefold().startswith("recension"):
-        await update.effective_message.reply_text("🔎 Provo la scheda singola di Google (1 richiesta)…")
+        rounds: RoundService | None = deps(context).get("rounds")
+        if rounds is not None and rounds.has_details:
+            await update.effective_message.reply_text("🔎 Provo la scheda singola di Google (1 richiesta)…")
         await update.effective_message.reply_text(await run_details_test(context.application))
         return
     await update.effective_message.reply_text("🔑 Verifico le chiavi (senza spendere)…")

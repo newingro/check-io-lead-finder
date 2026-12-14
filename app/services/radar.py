@@ -35,10 +35,16 @@ class RadarService:
         self.repo = repo
         self.rng = rng or random.Random()
 
-    async def next_targets(self, limit: int, now: datetime | None = None) -> list[Target]:
-        """Le prossime `limit` ricerche da fare, secondo le zone attive e la memoria."""
+    async def next_targets(
+        self, limit: int, now: datetime | None = None, queries: list[str] | None = None
+    ) -> list[Target]:
+        """Le prossime `limit` ricerche da fare, secondo le zone attive e la memoria.
+
+        `queries` sostituisce le parole del gestionale (OpenStreetMap: una sola ricerca per cella)."""
         now = now or datetime.now(UTC)
         settings = await self.repo.get_settings()
+        if queries:
+            settings = replace(settings, search_queries=list(queries))
         province_cells = await self.repo.province_cells(province_codes(settings.zones))
         cells = zone_cells(settings.zones, province_cells)
         if not cells:

@@ -10,7 +10,7 @@ from app.ai.client import AIError, BudgetExceeded, ClaudeJSON
 from app.ai.prompts import ANALYSIS_SCHEMA, analysis_system, as_prompt
 from app.db.repository import Repository
 from app.domain.dedupe import is_mobile
-from app.domain.models import Property, short_term_proof
+from app.domain.models import MAP_LINKS, Property, short_term_proof
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ def analysis_payload(
             "cin_trovato": bool(site.get("cin")),
             "whatsapp_sul_sito": bool(site.get("whatsapp")),
         },
-        "altri_annunci_noti": sorted(k for k in prop.listing_urls if k != "google_maps"),
+        "altri_annunci_noti": sorted(k for k in prop.listing_urls if k not in MAP_LINKS),
         "scheda_google": {
             "voto": google.get("voto"),
             "numero_recensioni": google.get("recensioni"),

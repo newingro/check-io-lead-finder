@@ -88,17 +88,22 @@ class PastedListingService:
         self.eur_per_usd = eur_per_usd
         self.clock = clock or (lambda: datetime.now(UTC))
 
+    @property
+    def source(self) -> str:
+        return str(getattr(self.places, "name", "Google"))
+
     async def _google_allowed(self) -> Located | None:
         settings = await self.repo.get_settings()
         limit = settings.google_monthly_requests
-        if self.places is None or (limit <= 0 and self.price is None):
+        paid = bool(getattr(self.places, "paid", True))
+        if self.places is None or (paid and limit <= 0 and self.price is None):
             return Located("spenta", "Ricerca nei dati pubblici spenta: non posso cercare il cellulare.")
         used = await self.repo.month_google_requests(month_start(self.clock()))
         if limit > 0 and used >= limit:
-            return Located("limite", f"Richieste Google del mese finite ({used} su {limit}): riprova il mese prossimo.")
+            return Located("limite", f"Richieste {self.source} del mese finite ({used} su {limit}): riprova il mese prossimo.")
         day = await daily_status(self.repo, settings, self.clock())
         if day.exhausted():
-            return Located("limite", day.note())
+            return Located("limite", day.note(self.source))
         return None
 
     async def locate(
@@ -128,7 +133,7 @@ class PastedListingService:
             )
             if is_quota_error(str(exc)):
                 return Located("limite", QUOTA_NOTE)
-            return Located("errore", "Google non risponde in questo momento: riprova tra poco.")
+            return Located("errore", f"{self.source} non risponde in questo momento: riprova tra poco.")
         cost = (self.price or Decimal(0)) / Decimal(1000) * self.eur_per_usd
         await self.repo.finish_search_run(
             run_id, status="completata", results=len(result.places), new=0, known=0, excluded=0, pages=1,

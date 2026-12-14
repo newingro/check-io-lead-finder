@@ -174,6 +174,10 @@ def parse_place(place: dict[str, Any]) -> FoundPlace:
 
 
 class PlacesClient:
+    name = "Google"
+    paid = True  # oltre la soglia gratuita del mese si paga
+    has_details = True  # scheda singola con le recensioni
+
     def __init__(self, api_key: str, http: httpx.AsyncClient | None = None) -> None:
         self._key = api_key
         self._http = http or httpx.AsyncClient(timeout=20)

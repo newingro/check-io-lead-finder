@@ -14,17 +14,26 @@ Dal 14/12/2026 il bot di CHECK-iO gira su Vercel (piano gratuito) a chiamata, se
   5. fa il giro: programmato (orari del gestionale, recuperato fino a 45 minuti dopo), chiesto con
      /cerca (parte entro 5 minuti) o il seguito di un giro non finito.
 - **Tempo massimo**: Vercel ferma ogni chiamata dopo 300 secondi. Il giro lavora al massimo 230
-  secondi; se non finisce, il controllo dopo lo continua senza rifare le ricerche su Google, con le
+  secondi; se non finisce, il controllo dopo lo continua senza rifare le ricerche, con le
   schede rimaste (solo tra le 7 e le 21).
 - **Memoria**: quello che prima stava nella memoria del programma ora è nel database:
   `bot_runtime` (giri chiesti, turno di lavoro, giri fatti oggi, impostazioni viste) e
   `bot_user_state` (modifiche in corso di ogni persona). Tabelle con sicurezza per righe attiva e
   nessun accesso dalle chiavi pubbliche.
 
+## Fonte delle strutture: OpenStreetMap (gratis)
+Senza `GOOGLE_MAPS_API_KEY` il bot cerca su OpenStreetMap: nessuna chiave, nessuna carta, nessuna spesa.
+- Giri: Overpass API, tutte le strutture ricettive con nome (B&B, affittacamere, case vacanze, chalet)
+  della cella; hotel, ostelli e campeggi non si cercano. Se un server è occupato si prova il successivo.
+- /analizza: Nominatim, ricerca per nome e comune.
+- Niente recensioni né voti: il punteggio si basa su sito, annunci, CIN e canali.
+- I massimi del gestionale (ricerche al giorno e al mese) restano: servono a non pesare sui server pubblici.
+Con `GOOGLE_MAPS_API_KEY` il bot torna a Google Places (a pagamento oltre 1.000 richieste al mese).
+
 ## Variabili del progetto Vercel `check-io-bot`
 Le stesse che c'erano su Railway (Settings → Environment Variables, ambiente Production), mai in chat:
-`TELEGRAM_BOT_TOKEN`, `DATABASE_URL`, `OWNER_SETUP_CODE`, `ANTHROPIC_API_KEY`, `GOOGLE_MAPS_API_KEY`
-e le facoltative (`CLAUDE_MODEL`, `GOOGLE_TEXT_SEARCH_USD_PER_1000`, `TIMEZONE`, ...).
+`TELEGRAM_BOT_TOKEN`, `DATABASE_URL`, `ANTHROPIC_API_KEY` e le facoltative (`CLAUDE_MODEL`, `TIMEZONE`,
+`OWNER_SETUP_CODE`, `GOOGLE_MAPS_API_KEY` solo per tornare a Google).
 Dopo averle cambiate: Deployments → ultimo → **Redeploy**.
 
 ## Controlli
