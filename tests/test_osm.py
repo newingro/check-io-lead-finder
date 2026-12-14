@@ -212,3 +212,32 @@ async def test_giro_e_analizza_dall_elenco_senza_chiamare_i_server():
     assert [p.candidate.google_place_id for p in result.places] == ["osm:node/1", "osm:way/2"]
     found = await osm.find("Baita Neve Abetone")
     assert found.places[0].candidate.name == "Baita Neve"
+
+
+async def test_stesso_cin_sul_sito_e_un_doppione_e_il_giro_non_si_ferma():
+    """Sulla mappa la stessa struttura può comparire due volte: il CIN del sito la riconosce."""
+    from app.domain.dedupe import Candidate, fingerprints
+
+    repo, _ = await make_repo()
+    page = '<p>CIN IT047023C2ABCDEFGH</p> <a href="https://www.airbnb.it/rooms/9">Airbnb</a>'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "rotto.example.it":
+            raise httpx.ConnectError("giù")
+        return httpx.Response(200, text=page, headers={"content-type": "text/html"})
+
+    first = Candidate(name="Casa Uno", cin="IT047023C2ABCDEFGH", latitude=44.12, longitude=10.63)
+    first_id = await repo.insert_property(first, fingerprints(first), cell="x", provincia="047", zone="Pistoia", query="q")
+    second = Candidate(name="Casa Uno bis", website="https://casauno.example.it/", latitude=44.12, longitude=10.63)
+    second_id = await repo.insert_property(second, fingerprints(second), cell="x", provincia="047", zone="Pistoia", query="q")
+    broken = Candidate(name="Sito Rotto", website="https://rotto.example.it/", latitude=44.12, longitude=10.63)
+    broken_id = await repo.insert_property(broken, fingerprints(broken), cell="x", provincia="047", zone="Pistoia", query="q")
+
+    service, _ = make_round(repo, None)
+    service.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    await service.check_site(second_id)
+    dup = await repo.get_property(second_id)
+    assert dup.status == "scartato" and dup.discard_reason == "doppione" and dup.cin is None
+    assert (await repo.get_property(first_id)).status == "nuovo"
+    await service.check_site(broken_id)  # sito irraggiungibile: nessun errore
+    assert (await repo.get_property(broken_id)).status == "nuovo"

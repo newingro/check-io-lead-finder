@@ -400,7 +400,10 @@ class RoundService:
 
             async def check(property_id: str) -> None:
                 async with semaphore:
-                    await self.check_site(property_id)
+                    try:
+                        await self.check_site(property_id)
+                    except Exception:  # noqa: BLE001 - un sito non deve fermare il giro
+                        log.exception("Controllo del sito non riuscito (%s)", property_id)
 
             await asyncio.gather(*(check(pid) for pid in reviews))
 
@@ -472,8 +475,18 @@ class RoundService:
             fields["email_normalized"] = normalize_email(site["email"][0])
             new_prints += fingerprints(Candidate(name="", email=site["email"][0]))
         if site.get("cin") and not prop.cin:
+            cin_prints = fingerprints(Candidate(name="", cin=site["cin"][0]))
+            owner = next((pid for pid in (await self.repo.find_fingerprints(cin_prints)).values() if pid), None)
+            if owner and owner != property_id:
+                # stesso CIN di una struttura già in memoria (sulla mappa può esserci due volte, o è lo stesso
+                # proprietario): si tiene quella, questa si archivia come doppione
+                await self.repo.touch_property(owner, cin_prints)
+                await self.repo.update_property(
+                    property_id, website_check=site, status="scartato", discard_reason="doppione"
+                )
+                return
             fields["cin"] = site["cin"][0]
-            new_prints += fingerprints(Candidate(name="", cin=site["cin"][0]))
+            new_prints += cin_prints
         if site.get("portali"):
             fields["listing_urls"] = {**site["portali"], **prop.listing_urls}
         await self.repo.update_property(property_id, **fields)
