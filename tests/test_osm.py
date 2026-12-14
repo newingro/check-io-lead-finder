@@ -154,3 +154,17 @@ def test_il_link_della_mappa_non_e_un_annuncio():
     assert short_term_proof(None, {"openstreetmap": urls["openstreetmap"]}) == []
     prop = Property(id="p", name="X", status="nuovo", listing_urls=urls, created_at=datetime.now(UTC))
     assert known_platforms(prop) == ["Booking"]
+
+
+def test_password_del_database_con_simboli():
+    from psycopg.conninfo import conninfo_to_dict
+
+    from app.config import normalize_database_url
+
+    raw = "postgresql://postgres.abc:pa!ss@wo#rd/x@aws-0-eu-west-1.pooler.supabase.com:5432/postgres"
+    fixed = normalize_database_url(raw)
+    info = conninfo_to_dict(fixed)
+    assert info["host"] == "aws-0-eu-west-1.pooler.supabase.com" and info["port"] == "5432"
+    assert info["user"] == "postgres.abc" and info["password"] == "pa!ss@wo#rd/x" and info["dbname"] == "postgres"
+    ok = "postgresql://postgres.abc:semplice123@host.example.com:6543/postgres"
+    assert normalize_database_url(ok) == ok and normalize_database_url(fixed) == fixed  # già a posto: invariata

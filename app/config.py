@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from urllib.parse import quote, unquote
 from zoneinfo import ZoneInfo
 
 
@@ -51,7 +52,7 @@ class Config:
 
         return cls(
             telegram_token=env["TELEGRAM_BOT_TOKEN"].strip(),
-            database_url=env["DATABASE_URL"].strip(),
+            database_url=normalize_database_url(env["DATABASE_URL"].strip()),
             owner_setup_code=setup_code,
             timezone=timezone,
             settings_poll_seconds=_int(env, "SETTINGS_POLL_SECONDS", 300, minimum=30),
@@ -64,6 +65,20 @@ class Config:
             claude_effort=_choice(env, "CLAUDE_EFFORT", "medium", ("low", "medium", "high", "xhigh", "max")),
             eur_per_usd=_decimal(env, "EUR_PER_USD") or Decimal(1),
         )
+
+
+def normalize_database_url(url: str) -> str:
+    """Password con simboli (@ ! # / …) incollata così com'è: la si codifica, altrimenti l'indirizzo si spezza
+    (e un pezzo di password finirebbe nei messaggi di errore). Il server è dopo l'ultima @."""
+    scheme, sep, rest = url.partition("://")
+    at = rest.rfind("@")
+    if not sep or at < 0:
+        return url
+    userinfo, host = rest[:at], rest[at + 1:]
+    user, colon, password = userinfo.partition(":")
+    user = quote(unquote(user), safe="")
+    password = quote(unquote(password), safe="")
+    return f"{scheme}://{user}{colon}{password}@{host}"
 
 
 def _int(env: dict[str, str], name: str, default: int, *, minimum: int) -> int:
