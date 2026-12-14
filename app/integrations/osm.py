@@ -11,8 +11,13 @@ il programma, più server Overpass se uno è occupato). Dati © OpenStreetMap co
 
 from __future__ import annotations
 
+import gzip
+import json
 import logging
 import re
+import unicodedata
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -30,6 +35,8 @@ OVERPASS_URLS = (
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 )
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+# Elenco mensile preparato da GitHub (scripts/osm_strutture.py): niente server pubblici durante i giri
+DATA_FILE = Path(__file__).resolve().parent.parent / "data" / "osm_strutture.json.gz"
 USER_AGENT = "lead-finder-bot/1.0 (strutture ricettive; uso leggero)"
 MAX_RESULTS = 60  # strutture per cella: le altre al giro dopo
 TIMEOUT = 40.0
@@ -131,6 +138,63 @@ def overpass_query(bounds: tuple[float, float, float, float], limit: int = MAX_R
     return f'[out:json][timeout:25];nwr["tourism"~"^({wanted})$"]["name"]({box});out center tags {limit};'
 
 
+def _plain(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower().replace("&", " e ")
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+class LocalStrutture:
+    """Le strutture d'Italia scaricate una volta al mese: [id, lat, lon, dati] per riga."""
+
+    def __init__(self, rows: list[list[Any]], generated: str | None = None) -> None:
+        self.rows = rows
+        self.generated = generated
+
+    @staticmethod
+    def element(row: list[Any]) -> dict[str, Any]:
+        kind, _, osm_id = str(row[0]).partition("/")
+        return {"type": kind, "id": int(osm_id) if osm_id.isdigit() else osm_id, "lat": row[1], "lon": row[2],
+                "tags": dict(row[3])}
+
+    def in_bounds(self, bounds: tuple[float, float, float, float]) -> list[dict[str, Any]]:
+        south, west, north, east = bounds
+        return [self.element(r) for r in self.rows if south <= r[1] <= north and west <= r[2] <= east]
+
+    def by_name(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Le strutture col nome (e il comune) più simili alla ricerca."""
+        wanted = set(_plain(query).split())
+        if not wanted:
+            return []
+        scored = []
+        for row in self.rows:
+            tags = row[3]
+            words = set(_plain(f"{tags.get('name', '')} {tags.get('addr:city', '')} {tags.get('addr:street', '')}").split())
+            name_words = set(_plain(tags.get("name", "")).split())
+            if not name_words & wanted:
+                continue
+            score = len(words & wanted) / len(wanted)
+            if score >= 0.5:
+                scored.append((score, row))
+        scored.sort(key=lambda x: -x[0])
+        return [self.element(r) for _, r in scored[:limit]]
+
+
+@lru_cache(maxsize=1)
+def load_local(path: str = str(DATA_FILE)) -> LocalStrutture | None:
+    """L'elenco mensile, letto una volta per avvio. None se manca (si usano i server pubblici)."""
+    file = Path(path)
+    if not file.exists():
+        return None
+    try:
+        with gzip.open(file, "rt", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        log.exception("Elenco OpenStreetMap non leggibile")
+        return None
+    return LocalStrutture(list(data.get("strutture") or []), data.get("generato"))
+
+
 class OsmClient:
     """Stessa interfaccia di PlacesClient (search, find), senza costi e senza scheda singola."""
 
@@ -139,14 +203,23 @@ class OsmClient:
     has_details = False  # niente recensioni da leggere
     queries = [SEARCH_QUERY]
 
-    def __init__(self, http: httpx.AsyncClient | None = None, urls: tuple[str, ...] = OVERPASS_URLS) -> None:
+    def __init__(
+        self, http: httpx.AsyncClient | None = None, urls: tuple[str, ...] = OVERPASS_URLS,
+        local: LocalStrutture | None | bool = True,
+    ) -> None:
         self._http = http or httpx.AsyncClient(timeout=TIMEOUT)
         self._urls = urls
+        self.local = load_local() if local is True else (local or None)
 
     async def search(self, query: str, bounds: tuple[float, float, float, float], max_pages: int = 1) -> SearchResult:
-        """Tutte le strutture del target dentro il rettangolo (sud, ovest, nord, est): una richiesta."""
-        data = await self._overpass(overpass_query(bounds))
-        places = [parse_element(e) for e in data.get("elements") or []]
+        """Tutte le strutture del target dentro il rettangolo (sud, ovest, nord, est).
+
+        Dall'elenco mensile se c'è (istantaneo, nessun server); altrimenti una richiesta a Overpass."""
+        if self.local is not None:
+            elements = self.local.in_bounds(bounds)
+        else:
+            elements = (await self._overpass(overpass_query(bounds))).get("elements") or []
+        places = [parse_element(e) for e in elements]
         return SearchResult([p for p in places if p.candidate.name], 1)
 
     async def _overpass(self, query: str) -> dict[str, Any]:
@@ -181,7 +254,11 @@ class OsmClient:
         raise PlacesError("OpenStreetMap non risponde (" + "; ".join(problems)[:450] + ")")
 
     async def find(self, query: str) -> SearchResult:
-        """Cerca una struttura per nome e località in Italia (Nominatim): una richiesta."""
+        """Cerca una struttura per nome e località in Italia: prima nell'elenco mensile, poi su Nominatim."""
+        if self.local is not None:
+            found = [parse_element(e) for e in self.local.by_name(query)]
+            if found:
+                return SearchResult(found, 1)
         try:
             response = await self._http.get(
                 NOMINATIM_URL,

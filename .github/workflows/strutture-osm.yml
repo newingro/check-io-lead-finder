@@ -1,0 +1,43 @@
+# Elenco mensile delle strutture ricettive d'Italia da OpenStreetMap (gratis).
+# Il bot cerca in questo elenco invece di chiedere ogni volta ai server pubblici (spesso sovraccarichi).
+name: Strutture da OpenStreetMap
+
+on:
+  schedule:
+    - cron: "23 2 3 * *" # il 3 di ogni mese alle 2:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: strutture-osm
+  cancel-in-progress: false
+
+jobs:
+  aggiorna:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Strumenti (osmium)
+        run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+
+      - name: Mappa dell'Italia (Geofabrik)
+        run: curl -fsSL --retry 3 -o italy.osm.pbf https://download.geofabrik.de/europe/italy-latest.osm.pbf
+
+      - name: Solo B&B, affittacamere, case vacanze e chalet
+        run: |
+          osmium tags-filter italy.osm.pbf nwr/tourism=guest_house,apartment,chalet -o strutture.osm.pbf
+          osmium export strutture.osm.pbf -f geojsonseq --add-unique-id=type_id -o strutture.geojsonseq
+          python3 scripts/osm_strutture.py strutture.geojsonseq app/data/osm_strutture.json.gz
+
+      - name: Salva l'elenco
+        run: |
+          git config user.name "strutture-osm"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add app/data/osm_strutture.json.gz
+          if git diff --cached --quiet; then echo "Nessuna novità"; exit 0; fi
+          git commit -m "Elenco strutture OpenStreetMap aggiornato"
+          git push

@@ -65,7 +65,7 @@ async def test_server_occupato_si_prova_il_successivo():
             return httpx.Response(429, text="Too Many Requests")
         return httpx.Response(200, json=OVERPASS_DATA)
 
-    client = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    client = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), local=None)
     result = await client.search("qualsiasi", BOUNDS)
     assert seen == [httpx.URL(OVERPASS_URLS[0]).host, httpx.URL(OVERPASS_URLS[1]).host]
     assert result.pages == 1 and [p.candidate.name for p in result.places] == ["B&B Il Faggio", "Casa Neve"]
@@ -75,7 +75,7 @@ async def test_tutti_i_server_fermi_errore_chiaro_non_quota_google():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, text="Too Many Requests")
 
-    client = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    client = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), local=None)
     with pytest.raises(PlacesError) as err:
         await client.search("x", BOUNDS)
     assert "OpenStreetMap non risponde" in str(err.value)
@@ -96,7 +96,7 @@ async def test_ricerca_per_nome_con_nominatim():
             "extratags": {"mobile": "+39 333 765 4321", "website": "https://ilfaggio.it"},
         }])
 
-    client = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    client = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), local=None)
     result = await client.find("B&B Il Faggio Abetone")
     c = result.places[0].candidate
     assert c.google_place_id == "osm:node/9" and c.phone == "+39 333 765 4321" and "Abetone" in (c.address or "")
@@ -111,7 +111,7 @@ async def test_giro_con_openstreetmap_una_ricerca_per_cella_senza_spesa():
         requests.append(str(request.url))
         return httpx.Response(200, json=OVERPASS_DATA)
 
-    osm = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    osm = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), local=None)
     service, notifier = make_round(repo, osm, FakeAnthropic(), price=None)
     report = await service.run("prova")
     assert report.source == "OpenStreetMap" and report.searches == 2 and report.new == 2
@@ -135,7 +135,7 @@ async def test_annuncio_incollato_trovato_su_openstreetmap_anche_senza_tetto_goo
             "extratags": {"phone": "+39 333 123 4567"},
         }])
 
-    osm = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    osm = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), local=None)
     link = "https://www.booking.com/hotel/it/baita-abetone.html"
     located = await _pasted_service(repo, osm).locate(LISTING_TEXT, link, None, [])
     assert located.outcome == "trovata"
@@ -168,3 +168,47 @@ def test_password_del_database_con_simboli():
     assert info["user"] == "postgres.abc" and info["password"] == "pa!ss@wo#rd/x" and info["dbname"] == "postgres"
     ok = "postgresql://postgres.abc:semplice123@host.example.com:6543/postgres"
     assert normalize_database_url(ok) == ok and normalize_database_url(fixed) == fixed  # già a posto: invariata
+
+
+def test_elenco_mensile_dal_file_di_geofabrik(tmp_path):
+    """Lo script del lavoro mensile e la ricerca del bot nell'elenco, senza server."""
+    from scripts.osm_strutture import build
+
+    from app.integrations.osm import LocalStrutture, load_local
+
+    source = tmp_path / "strutture.geojsonseq"
+    features = [
+        {"type": "Feature", "id": "n101", "geometry": {"type": "Point", "coordinates": [10.63, 44.12]},
+         "properties": {"tourism": "guest_house", "guest_house": "bed_and_breakfast", "name": "B&B Il Faggio",
+                        "mobile": "+39 333 765 4321", "addr:city": "Abetone", "operator": "Mario Rossi"}},
+        {"type": "Feature", "id": "w202", "geometry": {"type": "Polygon", "coordinates": [[[10.64, 44.13], [10.65, 44.13],
+         [10.65, 44.14], [10.64, 44.13]]]}, "properties": {"tourism": "apartment", "name": "Casa Neve"}},
+        {"type": "Feature", "id": "n303", "geometry": {"type": "Point", "coordinates": [10.63, 44.12]},
+         "properties": {"tourism": "guest_house"}},  # senza nome
+        {"type": "Feature", "id": "n404", "geometry": {"type": "Point", "coordinates": [12.5, 41.9]},
+         "properties": {"tourism": "chalet", "name": "Chalet Roma"}},
+    ]
+    source.write_text("".join("\x1e" + json.dumps(f) + "\n" for f in features), encoding="utf-8")
+    target = tmp_path / "osm.json.gz"
+    assert build(source, target) == 3
+    local = load_local(str(target))
+    assert isinstance(local, LocalStrutture) and local.generated
+    assert "Mario Rossi" not in json.dumps(local.rows)  # niente dati di persone
+    inside = local.in_bounds(BOUNDS)
+    assert sorted(e["tags"]["name"] for e in inside) == ["B&B Il Faggio", "Casa Neve"]
+    assert local.by_name("Il Faggio Abetone")[0]["id"] == 101 and local.by_name("Villa Rosa Siena") == []
+
+
+async def test_giro_e_analizza_dall_elenco_senza_chiamare_i_server():
+    from app.integrations.osm import LocalStrutture
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover - non deve essere chiamato
+        raise AssertionError("con l'elenco mensile non si chiamano i server")
+
+    rows = [["node/1", 44.12, 10.63, {"tourism": "guest_house", "name": "B&B Il Faggio", "mobile": "+39 333 765 4321"}],
+            ["way/2", 44.13, 10.64, {"tourism": "chalet", "name": "Baita Neve", "addr:city": "Abetone"}]]
+    osm = OsmClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), local=LocalStrutture(rows, "2026-12-03"))
+    result = await osm.search("x", BOUNDS)
+    assert [p.candidate.google_place_id for p in result.places] == ["osm:node/1", "osm:way/2"]
+    found = await osm.find("Baita Neve Abetone")
+    assert found.places[0].candidate.name == "Baita Neve"
