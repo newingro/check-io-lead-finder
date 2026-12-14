@@ -1,9 +1,0 @@
-admin
-tests
-supabase
-docs
-scripts
-deploy
-.venv
-.pytest_cache
-.ruff_cache

@@ -5,7 +5,13 @@
   "outputDirectory": "public",
   "regions": ["fra1"],
   "functions": {
-    "api/telegram.py": { "maxDuration": 300 },
-    "api/tick.py": { "maxDuration": 300 }
+    "api/telegram.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{admin,tests,docs,scripts,deploy,supabase,.venv}/**"
+    },
+    "api/tick.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{admin,tests,docs,scripts,deploy,supabase,.venv}/**"
+    }
   }
 }
