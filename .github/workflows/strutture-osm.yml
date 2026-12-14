@@ -17,21 +17,29 @@ concurrency:
 jobs:
   aggiorna:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
       - name: Strumenti (osmium)
         run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
 
-      - name: Mappa dell'Italia (Geofabrik)
-        run: curl -fsSL --retry 3 -o italy.osm.pbf https://download.geofabrik.de/europe/italy-latest.osm.pbf
-
-      - name: Solo B&B, affittacamere, case vacanze e chalet
+      # Aree di Geofabrik da scaricare (le zone attive sono in Toscana → «centro»).
+      # Se nel gestionale si aggiungono zone altrove: nord-ovest, nord-est, centro, sud, isole.
+      - name: Mappe delle aree (Geofabrik) e solo B&B, affittacamere, case vacanze e chalet
+        env:
+          AREE: centro
         run: |
-          osmium tags-filter italy.osm.pbf nwr/tourism=guest_house,apartment,chalet -o strutture.osm.pbf
+          for area in $AREE; do
+            curl -fSL --retry 3 --no-progress-meter -o "$area.osm.pbf" \
+              "https://download.geofabrik.de/europe/italy/$area-latest.osm.pbf"
+            ls -lh "$area.osm.pbf"
+            osmium tags-filter "$area.osm.pbf" nwr/tourism=guest_house,apartment,chalet -o "filtro-$area.osm.pbf"
+            rm "$area.osm.pbf"
+          done
+          osmium merge filtro-*.osm.pbf -o strutture.osm.pbf
           osmium export strutture.osm.pbf -f geojsonseq --add-unique-id=type_id -o strutture.geojsonseq
-          python3 scripts/osm_strutture.py strutture.geojsonseq app/data/osm_strutture.json.gz
+          python3 scripts/osm_strutture.py strutture.geojsonseq app/data/osm_strutture.json.gz "$AREE"
 
       - name: Salva l'elenco
         run: |

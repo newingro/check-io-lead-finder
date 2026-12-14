@@ -1,11 +1,11 @@
 """Elenco delle strutture ricettive d'Italia da OpenStreetMap, per il bot (una volta al mese).
 
-Lo esegue GitHub (.github/workflows/strutture-osm.yml) dopo aver scaricato l'Italia da Geofabrik e
-filtrato con osmium le strutture del target:
+Lo esegue GitHub (.github/workflows/strutture-osm.yml) dopo aver scaricato le aree da Geofabrik
+(oggi «centro», dove sono le zone attive) e filtrato con osmium le strutture del target:
 
-    osmium tags-filter italy.osm.pbf nwr/tourism=guest_house,apartment,chalet -o strutture.osm.pbf
+    osmium tags-filter centro.osm.pbf nwr/tourism=guest_house,apartment,chalet -o strutture.osm.pbf
     osmium export strutture.osm.pbf -f geojsonseq --add-unique-id=type_id -o strutture.geojsonseq
-    python scripts/osm_strutture.py strutture.geojsonseq app/data/osm_strutture.json.gz
+    python scripts/osm_strutture.py strutture.geojsonseq app/data/osm_strutture.json.gz centro
 
 Si tengono solo le strutture con un nome e solo i dati che servono (nessun dato di persone):
 posizione, tipo, telefono, email, sito, indirizzo, CIN. Dati © OpenStreetMap contributors, ODbL.
@@ -76,12 +76,12 @@ def read_features(path: Path):
                 yield json.loads(line)
 
 
-def build(source: Path, target: Path) -> int:
+def build(source: Path, target: Path, areas: str = "italia") -> int:
     rows = [row for row in (compact(f) for f in read_features(source)) if row]
     rows.sort(key=lambda r: r[0])
     data = {
         "generato": datetime.now(UTC).date().isoformat(),
-        "fonte": "OpenStreetMap (Geofabrik, Italia) - © OpenStreetMap contributors, ODbL",
+        "fonte": f"OpenStreetMap (Geofabrik, aree: {areas}) - © OpenStreetMap contributors, ODbL",
         "strutture": rows,
     }
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -91,7 +91,7 @@ def build(source: Path, target: Path) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("uso: python scripts/osm_strutture.py strutture.geojsonseq app/data/osm_strutture.json.gz")
-    count = build(Path(sys.argv[1]), Path(sys.argv[2]))
+    if len(sys.argv) not in (3, 4):
+        sys.exit("uso: python scripts/osm_strutture.py strutture.geojsonseq app/data/osm_strutture.json.gz [aree]")
+    count = build(Path(sys.argv[1]), Path(sys.argv[2]), *(sys.argv[3:4] or ["italia"]))
     print(f"Strutture salvate: {count}")
