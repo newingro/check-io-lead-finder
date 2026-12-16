@@ -401,3 +401,32 @@ async def test_memoria_del_bot_senza_server_sul_database(repo):
     assert rls == [(True,), (True,)]
     assert await repository.vault_secret("checkio_bot_tick") == "segreto-di-prova"
     assert await repository.get_runtime("giro_in_corso") is None  # la connessione resta usabile dopo l'errore
+
+
+async def test_turni_equi_e_schede_non_arrivate_sul_database(repo):
+    """Conteggio delle schede recenti per persona e schede assegnate ma mai arrivate su Telegram."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.domain.dedupe import Candidate, fingerprints
+
+    repository, _ = repo
+    linking = LinkingService(repository, owner_setup_code="codice-avvio-123456")
+    owner = (await linking.redeem("codice-avvio-123456", telegram_user_id=1, chat_id=1, username="t", display_name="T")).member
+    now = datetime.now(UTC)
+    ids = []
+    for i, (age, sent, channel) in enumerate([(1, True, None), (30, False, None), (2, False, "email"), (40 * 24 * 60, True, None)]):
+        c = Candidate(name=f"Casa {i}", phone=f"+39 333 000 11{i:02d}")
+        pid = await repository.insert_property(c, fingerprints(c), cell="980_170", provincia="047", zone="Pistoia", query="q")
+        fields = {"status": "proposto", "proposed_at": now - timedelta(minutes=age), "channel": channel}
+        if channel is None:
+            fields["assigned_to"] = owner.id
+        if sent:
+            fields.update(telegram_chat_id=1, telegram_message_id=100 + i)
+        await repository.update_property(pid, **fields)
+        ids.append(pid)
+    recent = await repository.recent_cards(now - timedelta(days=7))
+    assert recent[owner.id][0] == 2  # quella di 40 giorni fa non conta
+    assert await repository.release_unsent_cards(now - timedelta(minutes=15)) == 1  # solo quella di 30 minuti fa
+    released = await repository.get_property(ids[1])
+    assert released.status == "analizzato" and released.assigned_to is None
+    assert (await repository.get_property(ids[2])).status == "proposto"  # email: non si tocca

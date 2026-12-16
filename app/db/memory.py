@@ -322,6 +322,24 @@ class InMemoryRepository:
                 counts[r["assigned_to"]] = counts.get(r["assigned_to"], 0) + 1
         return counts
 
+    async def recent_cards(self, since: datetime) -> dict[str, tuple[int, datetime]]:
+        out: dict[str, tuple[int, datetime]] = {}
+        for r in self.properties.values():
+            when = r.get("proposed_at")
+            if r.get("assigned_to") and when and when >= since:
+                count, last = out.get(r["assigned_to"], (0, when))
+                out[r["assigned_to"]] = (count + 1, max(last, when))
+        return out
+
+    async def release_unsent_cards(self, older_than: datetime) -> int:
+        released = 0
+        for r in self.properties.values():
+            if (r.get("status") == "proposto" and r.get("assigned_to") and r.get("channel") != "email"
+                    and not r.get("telegram_message_id") and r.get("proposed_at") and r["proposed_at"] < older_than):
+                r.update(status="analizzato", assigned_to=None, proposed_at=None)
+                released += 1
+        return released
+
     async def add_opt_out(self, phone: str | None, email: str | None, reason: str, member_id: str | None) -> None:
         if phone or email:
             self.opt_out.append((phone, email))

@@ -18,7 +18,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 from zoneinfo import ZoneInfo
@@ -45,6 +45,8 @@ PAGES_PER_SEARCH = 1
 DETAILS_QUERY = "dettagli scheda"  # lettura della scheda singola durante un giro
 TEST_QUERY = "prova recensioni"  # prova da una richiesta (all'avvio o con /verifica recensioni)
 DETAILS_WINDOW = 5  # se nelle ultime 5 letture nessuna ha portato recensioni, non si legge più
+FAIR_WINDOW = timedelta(days=7)  # le schede si dividono in parti uguali su questo periodo
+UNSENT_AFTER = timedelta(minutes=15)  # scheda assegnata ma non arrivata dopo 15 minuti: torna in coda
 CONTINUE_NOTE = "Tempo del controllo finito: il giro continua da solo al prossimo controllo (entro 5 minuti)."
 
 
@@ -588,6 +590,9 @@ class RoundService:
     ) -> None:
         """Schede a chi è di turno. Con `budget` (la scheda singola manda le recensioni) prima di scrivere
         i messaggi si leggono le recensioni della candidata e si rifà l'analisi."""
+        released = await self.repo.release_unsent_cards(now - UNSENT_AFTER)
+        if released:
+            report.notes.append(f"{released} schede assegnate ma mai arrivate su Telegram: rimesse in coda.")
         candidates = [p for p in await self.repo.proposal_candidates(min_score, limit * 10) if contactable(p, mode)]
         if not candidates:
             return
@@ -596,7 +601,9 @@ class RoundService:
             report.waiting = min(len(candidates), limit)
             report.notes.append("Nessuno di turno adesso: le schede partono al prossimo giro con qualcuno di turno.")
             return
-        load = await self.repo.open_assignments()
+        # turni equi: a chi ne ha ricevute meno negli ultimi 7 giorni, a parità a chi l'ha avuta meno di recente
+        recent = await self.repo.recent_cards(now - FAIR_WINDOW)
+        oldest = datetime.min.replace(tzinfo=UTC)
         for prop in candidates:
             if report.proposed >= limit:
                 break
@@ -616,7 +623,9 @@ class RoundService:
                         continue  # con le recensioni non è più tra le migliori
                 elif not await self.details_available():
                     budget = None  # Google ha smesso di mandarle: niente altre richieste
-            member = min(members, key=lambda m: (load.get(m.id, 0), m.name))
+            if not members:
+                break
+            member = min(members, key=lambda m: (recent.get(m.id, (0, oldest))[0], recent.get(m.id, (0, oldest))[1], m.name))
             try:
                 await self.messages.write(prop, member.name)  # type: ignore[union-attr]
             except BudgetExceeded as exc:
@@ -634,7 +643,13 @@ class RoundService:
             )
             updated = await self.repo.get_property(prop.id)
             sent = await self.notifier.send_card(member, updated or prop)
-            if sent:
-                await self.repo.update_property(prop.id, telegram_chat_id=sent[0], telegram_message_id=sent[1])
-            load[member.id] = load.get(member.id, 0) + 1
+            if not sent:
+                # non consegnata: la struttura torna in coda e chi non riceve resta fuori per questo giro
+                await self.repo.update_property(prop.id, assigned_to=None, status=prop.status, proposed_at=None)
+                members = [m for m in members if m.id != member.id]
+                report.notes.append(f"Scheda non consegnata a {member.name} su Telegram: riprovo al prossimo giro.")
+                continue
+            await self.repo.update_property(prop.id, telegram_chat_id=sent[0], telegram_message_id=sent[1])
+            count, _ = recent.get(member.id, (0, oldest))
+            recent[member.id] = (count + 1, now)
             report.proposed += 1

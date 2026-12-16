@@ -467,6 +467,28 @@ class PostgresRepository:
             rows = await cur.fetchall()
         return {row["member"]: int(row["n"]) for row in rows}
 
+    async def recent_cards(self, since: datetime) -> dict[str, tuple[int, datetime]]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "select assigned_to::text as member, count(*) as n, max(proposed_at) as last from properties "
+                "where assigned_to is not null and proposed_at >= %s group by assigned_to",
+                (since,),
+            )
+            rows = await cur.fetchall()
+        return {row["member"]: (int(row["n"]), row["last"]) for row in rows}
+
+    async def release_unsent_cards(self, older_than: datetime) -> int:
+        """Schede assegnate ma mai arrivate su Telegram (errore o chiamata interrotta): tornano in coda."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "update properties set status = 'analizzato', assigned_to = null, proposed_at = null "
+                "where status = 'proposto' and assigned_to is not null and coalesce(channel, '') <> 'email' "
+                "and telegram_message_id is null and proposed_at < %s returning id",
+                (older_than,),
+            )
+            rows = await cur.fetchall()
+        return len(rows)
+
     async def add_opt_out(self, phone: str | None, email: str | None, reason: str, member_id: str | None) -> None:
         if not phone and not email:
             return

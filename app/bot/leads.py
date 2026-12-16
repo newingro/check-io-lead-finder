@@ -70,7 +70,7 @@ class TelegramNotifier:
                 disable_web_page_preview=True,
             )
         except (Forbidden, TelegramError) as exc:
-            log.warning("Scheda non consegnata a %s: %s", member.id, exc.__class__.__name__)
+            log.warning("Scheda non consegnata a %s: %s %s", member.id, exc.__class__.__name__, str(exc)[:200])
             return None
         return member.telegram_chat_id, message.message_id
 
