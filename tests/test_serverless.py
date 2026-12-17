@@ -146,11 +146,13 @@ async def test_controllo_fa_il_giro_programmato_e_poi_il_seguito(monkeypatch):
     assert out["giro"] == "programmato" and "indirizzo" in out["webhook"] and repo.heartbeats
     assert rounds.calls[0][0] == "programmato" and rounds.calls[0][1]["deadline"] > now
     assert await repo.get_runtime(SLOTS_DONE) == {"date": "2026-12-14", "slots": ["09:00"]}
-    assert await repo.get_runtime(CONTINUE) == {"trigger": "programmato delle 09:00", "cards_left": 3}
+    assert await repo.get_runtime(CONTINUE) == {"trigger": "programmato delle 09:00", "since": now.isoformat()}
+    assert rounds.calls[0][1]["round_start"] == now
 
     assert await maybe_round(rt, now + timedelta(minutes=5)) == "seguito"
     trigger, options = rounds.calls[1]
-    assert trigger == "programmato delle 09:00 · seguito" and options["search"] is False and options["cards_limit"] == 3
+    assert trigger == "programmato delle 09:00 · seguito" and options["search"] is False
+    assert options["round_start"] == now  # le schede già mandate dall'inizio del giro contano
     assert await repo.get_runtime(CONTINUE) is None  # finito
     assert await maybe_round(rt, now + timedelta(minutes=10)) == "niente da fare"  # 09:00 già fatto oggi
     assert await repo.acquire_lease(leads.ROUND_LEASE, 1)  # il turno è stato liberato

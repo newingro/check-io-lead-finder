@@ -119,3 +119,33 @@ def test_con_openstreetmap_niente_penalita_per_voti_mancanti():
     assert analysis_payload(osm, [])["fonte_dati"] == "OpenStreetMap"
     assert analysis_payload(google, [])["fonte_dati"] == "Google"
     assert 'SOLO se fonte_dati è "Google"' in analysis_system()
+
+
+async def test_cinque_schede_a_testa_anche_nel_seguito_del_giro():
+    from app.services.rounds import RoundReport
+
+    repo, _ = await make_repo()
+    await _team(repo)
+    for i in range(20):
+        c = Candidate(name=f"Casa {i}", phone=f"+39 333 000 33{i:02d}", cin=f"IT047023C2ABCDEG{i:02d}",
+                      latitude=44.12, longitude=10.63)
+        pid = await repo.insert_property(c, fingerprints(c), cell="x", provincia="047", zone="Pistoia", query="q")
+        await repo.update_property(pid, status="analizzato", score=60, score_reasons=["+ prova"])
+    service, notifier = make_round(repo, None, FakeAnthropic())
+    # prima parte del giro: tempo finito dopo 4 schede
+    report = RoundReport(trigger="giro", started_at=NOW)
+    await service.propose(report, 50, 5, "messaggi", NOW, round_start=NOW, total_limit=4)
+    assert report.proposed == 4
+    # seguito: completa fino a 5 a testa (15 in tutto), non di più
+    later = NOW + timedelta(minutes=5)
+    report = RoundReport(trigger="giro · seguito", started_at=later)
+    await service.propose(report, 50, 5, "messaggi", later, round_start=NOW)
+    assert report.proposed == 11
+    per_person = {}
+    for name, _ in notifier.cards:
+        per_person[name] = per_person.get(name, 0) + 1
+    assert per_person == {SENDER: 5, "Diego": 5, "Riccardo Casarosa": 5}
+    # un altro seguito dello stesso giro non manda altro
+    report = RoundReport(trigger="giro · seguito", started_at=later)
+    await service.propose(report, 50, 5, "messaggi", later + timedelta(minutes=5), round_start=NOW)
+    assert report.proposed == 0

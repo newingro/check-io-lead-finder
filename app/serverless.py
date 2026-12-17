@@ -200,9 +200,10 @@ def decide(*, local: datetime, paused: bool, request: Any, continuation: Any, sl
     return None
 
 
-async def _remember(repo: Repository, report: RoundReport | None, cards: int, trigger: str) -> None:
+async def _remember(repo: Repository, report: RoundReport | None, trigger: str, since: datetime) -> None:
+    """Giro fermato dal tempo: il seguito riparte da qui, con le schede già mandate dall'inizio del giro."""
     if report is not None and report.unfinished:
-        await repo.set_runtime(CONTINUE, {"trigger": trigger, "cards_left": max(0, cards - report.proposed)})
+        await repo.set_runtime(CONTINUE, {"trigger": trigger, "since": since.isoformat()})
     else:
         await repo.delete_runtime(CONTINUE)
 
@@ -229,23 +230,26 @@ async def maybe_round(rt: Runtime, now: datetime) -> str:
             today = local.date().isoformat()
             slots = set(done.get("slots") or []) if isinstance(done, dict) and done.get("date") == today else set()
             await repo.set_runtime(SLOTS_DONE, {"date": today, "slots": sorted(slots | {slot})})
-            report = await rounds.run("programmato", deadline=deadline)
-            await _remember(repo, report, settings.cards_per_run, f"programmato delle {slot}")
+            report = await rounds.run("programmato", deadline=deadline, round_start=now)
+            await _remember(repo, report, f"programmato delle {slot}", now)
         elif action == "richiesta":
             await repo.delete_runtime(leads.ROUND_REQUEST)
             trigger = str(request.get("trigger") or "richiesto") if isinstance(request, dict) else "richiesto"
             member_id = request.get("member_id") if isinstance(request, dict) else None
             member = next((m for m in await repo.list_members() if m.id == member_id), None)
             if member is not None and not member.is_owner:
-                report = await leads._run_for(rt.context, rounds, trigger, member, deadline=deadline)
+                report = await leads._run_for(rt.context, rounds, trigger, member, deadline=deadline, round_start=now)
             else:
-                report = await rounds.run(trigger, deadline=deadline)
-            await _remember(repo, report, settings.cards_per_run, trigger)
+                report = await rounds.run(trigger, deadline=deadline, round_start=now)
+            await _remember(repo, report, trigger, now)
         else:
             trigger = str(continuation.get("trigger") or "giro")
-            cards = int(continuation.get("cards_left") or 0)
-            report = await rounds.run(f"{trigger} · seguito", search=False, deadline=deadline, cards_limit=cards)
-            await _remember(repo, report, cards, trigger)
+            try:
+                since = datetime.fromisoformat(str(continuation.get("since")))
+            except ValueError:
+                since = now  # seguito salvato dalla versione precedente
+            report = await rounds.run(f"{trigger} · seguito", search=False, deadline=deadline, round_start=since)
+            await _remember(repo, report, trigger, since)
     finally:
         await repo.release_lease(leads.ROUND_LEASE)
     return action

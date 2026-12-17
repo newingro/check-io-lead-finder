@@ -41,7 +41,7 @@ SETTINGS_FIELDS: list[tuple[str, str, Callable[[Any], str]]] = [
     ("property_types", "Tipi di struttura", _list),
     ("search_queries", "Ricerche", _list),
     ("min_score", "Punteggio minimo", str),
-    ("cards_per_run", "Schede per giro", str),
+    ("cards_per_run", "Schede per giro a testa", str),
     ("searches_per_run", "Ricerche Google per giro", str),
     ("google_monthly_requests", "Richieste Google al mese (0 = nessun limite a numero)", str),
     ("run_days", "Giorni dei giri", _list),

@@ -72,7 +72,7 @@ export function SettingsForm({ settings, canEdit }: { settings: SettingsInput; c
           <p className="hint">Una per riga, per esempio &quot;casa vacanze&quot;. Con OpenStreetMap (fonte attuale, gratis) non servono: ogni ricerca prende tutte le strutture della cella.</p>
         </div>
         <NumberField name="min_score" label="Punteggio minimo (0–100)" hint="Sotto questo valore la struttura viene scartata." min={0} max={100} value={settings.min_score} disabled={disabled} />
-        <NumberField name="cards_per_run" label="Schede per giro" min={1} max={50} value={settings.cards_per_run} disabled={disabled} />
+        <NumberField name="cards_per_run" label="Schede per giro, a testa" hint="Per ognuno di turno in quel giro: con 3 persone e 5 a testa partono 15 schede." min={1} max={50} value={settings.cards_per_run} disabled={disabled} />
         <NumberField name="searches_per_run" label="Ricerche per giro" hint="Ogni ricerca è una cella del radar. Con OpenStreetMap è gratis: tienilo comunque basso per non pesare sui server pubblici (0 = nessuna ricerca)." min={0} max={50} value={settings.searches_per_run} disabled={disabled} />
       </fieldset>
 

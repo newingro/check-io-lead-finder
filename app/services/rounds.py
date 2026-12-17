@@ -240,7 +240,7 @@ class RoundService:
 
     async def run(
         self, trigger: str, *, search: bool = True, deadline: datetime | None = None, notify: bool = True,
-        cards_limit: int | None = None,
+        cards_limit: int | None = None, round_start: datetime | None = None,
     ) -> RoundReport | None:
         """Esegue un giro. None se ce n'è già uno in corso.
 
@@ -251,7 +251,9 @@ class RoundService:
             return None
         async with self.lock:
             try:
-                report = await self._run(trigger, search=search, deadline=deadline, cards_limit=cards_limit)
+                report = await self._run(
+                    trigger, search=search, deadline=deadline, cards_limit=cards_limit, round_start=round_start
+                )
             except Exception as exc:  # noqa: BLE001 - il titolare deve saperlo, il bot resta acceso
                 log.exception("Giro interrotto")
                 report = RoundReport(trigger=trigger, started_at=self.clock())
@@ -284,6 +286,7 @@ class RoundService:
 
     async def _run(
         self, trigger: str, *, search: bool = True, deadline: datetime | None = None, cards_limit: int | None = None,
+        round_start: datetime | None = None,
     ) -> RoundReport:
         now = self.clock()
         settings = await self.repo.get_settings()
@@ -457,11 +460,12 @@ class RoundService:
                     report.ai_errors += 1
 
         # 4. Schede a chi è di turno
-        cards = settings.cards_per_run if cards_limit is None else max(0, cards_limit)
-        if self.messages is not None and cards > 0 and not self._late(deadline):
+        cards = settings.cards_per_run  # a testa, per ognuno di turno
+        if self.messages is not None and cards > 0 and (cards_limit is None or cards_limit > 0) and not self._late(deadline):
             await self.propose(
                 report, settings.min_score, cards, state.mode, now,
                 budget=budget if details_ok else None, deadline=deadline,
+                round_start=round_start, total_limit=cards_limit,
             )
         elif self._late(deadline):
             report.unfinished = True
@@ -591,26 +595,38 @@ class RoundService:
     async def propose(
         self, report: RoundReport, min_score: int, limit: int, mode: str, now: datetime,
         budget: GoogleBudget | None = None, deadline: datetime | None = None,
+        round_start: datetime | None = None, total_limit: int | None = None,
     ) -> None:
-        """Schede a chi è di turno. Con `budget` (la scheda singola manda le recensioni) prima di scrivere
-        i messaggi si leggono le recensioni della candidata e si rifà l'analisi."""
+        """Schede a chi è di turno: `limit` a testa per ogni giro (con il seguito di un giro, `round_start` è
+        l'inizio del giro e conta quelle già mandate). Con `budget` (la scheda singola manda le recensioni)
+        prima di scrivere i messaggi si leggono le recensioni della candidata e si rifà l'analisi."""
         released = await self.repo.release_unsent_cards(now - UNSENT_AFTER)
         if released:
             report.notes.append(f"{released} schede assegnate ma mai arrivate su Telegram: rimesse in coda.")
         floor = max(0, min_score - FILL_MARGIN)  # ordinate per punteggio: prima sempre quelle sopra la soglia
-        candidates = [p for p in await self.repo.proposal_candidates(floor, limit * 10) if contactable(p, mode)]
+        members = await self.eligible_members(now)
+        candidates = [
+            p for p in await self.repo.proposal_candidates(floor, limit * max(1, len(members)) * 10) if contactable(p, mode)
+        ]
         if not candidates:
             return
-        members = await self.eligible_members(now)
         if not members:
             report.waiting = min(len(candidates), limit)
             report.notes.append("Nessuno di turno adesso: le schede partono al prossimo giro con qualcuno di turno.")
             return
-        # turni equi: a chi ne ha ricevute meno negli ultimi 7 giorni, a parità a chi l'ha avuta meno di recente
+        # `limit` schede a testa in ogni giro: quelle già mandate in questo giro (seguito) contano
+        in_round: dict[str, int] = {}
+        if round_start is not None:
+            in_round = {mid: n for mid, (n, _) in (await self.repo.recent_cards(round_start)).items()}
+        capacity = sum(max(0, limit - in_round.get(m.id, 0)) for m in members)
+        if total_limit is not None:
+            capacity = min(capacity, total_limit)
+        # a parità: a chi ne ha ricevute meno negli ultimi 7 giorni, poi a chi l'ha avuta meno di recente
         recent = await self.repo.recent_cards(now - FAIR_WINDOW)
         oldest = datetime.min.replace(tzinfo=UTC)
+        sent_now = 0
         for prop in candidates:
-            if report.proposed >= limit:
+            if sent_now >= capacity:
                 break
             if self._late(deadline):
                 report.unfinished = True
@@ -628,9 +644,13 @@ class RoundService:
                         continue  # con le recensioni non è più tra le migliori
                 elif not await self.details_available():
                     budget = None  # Google ha smesso di mandarle: niente altre richieste
-            if not members:
+            available = [m for m in members if in_round.get(m.id, 0) < limit]
+            if not available:
                 break
-            member = min(members, key=lambda m: (recent.get(m.id, (0, oldest))[0], recent.get(m.id, (0, oldest))[1], m.name))
+            member = min(
+                available,
+                key=lambda m: (in_round.get(m.id, 0), recent.get(m.id, (0, oldest))[0], recent.get(m.id, (0, oldest))[1], m.name),
+            )
             try:
                 await self.messages.write(prop, member.name)  # type: ignore[union-attr]
             except BudgetExceeded as exc:
@@ -659,4 +679,6 @@ class RoundService:
                 report.below_min += 1
             count, _ = recent.get(member.id, (0, oldest))
             recent[member.id] = (count + 1, now)
+            in_round[member.id] = in_round.get(member.id, 0) + 1
+            sent_now += 1
             report.proposed += 1
