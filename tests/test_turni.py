@@ -85,3 +85,37 @@ async def test_schede_assegnate_ma_mai_arrivate_si_rimettono_in_coda():
     assert await repo.release_unsent_cards(NOW - timedelta(minutes=15)) == 1
     assert (await repo.get_property(pid)).status == "analizzato" and (await repo.get_property(pid)).assigned_to is None
     assert (await repo.get_property(mid)).status == "proposto"  # le email non c'entrano
+
+
+async def test_il_giro_si_completa_con_le_migliori_sotto_soglia_solo_se_mancano():
+    from app.services.rounds import RoundReport
+
+    repo, _ = await make_repo()
+    await _team(repo)
+    scores = [70, 55, 48, 45, 41, 39, 30]
+    for i, score in enumerate(scores):
+        c = Candidate(name=f"Casa {score}", phone=f"+39 333 000 22{i:02d}", cin=f"IT047023C2ABCDEF{i:02d}",
+                      latitude=44.12, longitude=10.63)
+        pid = await repo.insert_property(c, fingerprints(c), cell="x", provincia="047", zone="Pistoia", query="q")
+        await repo.update_property(pid, status="analizzato", score=score, score_reasons=[f"+ prova {score}"])
+    service, notifier = make_round(repo, None, FakeAnthropic())
+    report = RoundReport(trigger="prova", started_at=NOW)
+    await service.propose(report, 50, 5, "messaggi", NOW)
+    sent = [prop.score for _, prop in notifier.cards]
+    assert sent == [70, 55, 48, 45, 41]  # prima sopra la soglia, poi le migliori fino a 10 punti sotto
+    assert report.proposed == 5 and report.below_min == 3
+    report = RoundReport(trigger="altro", started_at=NOW)
+    await service.propose(report, 50, 5, "messaggi", NOW)
+    assert report.proposed == 0  # 39 e 30 restano fuori: troppo sotto la soglia
+
+
+def test_con_openstreetmap_niente_penalita_per_voti_mancanti():
+    from app.ai.prompts import analysis_system
+    from app.domain.models import Property
+    from app.services.analysis import analysis_payload
+
+    osm = Property(id="a", name="B&B", status="nuovo", google_place_id="osm:node/1", created_at=NOW)
+    google = Property(id="b", name="B&B", status="nuovo", google_place_id="ChIJabc", created_at=NOW)
+    assert analysis_payload(osm, [])["fonte_dati"] == "OpenStreetMap"
+    assert analysis_payload(google, [])["fonte_dati"] == "Google"
+    assert 'SOLO se fonte_dati è "Google"' in analysis_system()

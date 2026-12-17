@@ -151,7 +151,8 @@ Punteggio di opportunità da 0 a 100 (quanto è probabile che CHECK-iO possa aiu
   · voto sotto 4,0: +15; da 4,0 a 4,4: +10; da 4,5 a 4,7: +0; 4,8 o più con almeno 50 recensioni: −10;
   · meno di 20 recensioni in totale (struttura giovane o poco visibile): +5;
   · nessun sito proprio, oppure sito senza portali collegati, oppure presente su un solo canale: +5;
-  · mancano sia il voto sia il numero di recensioni: −10;
+  · mancano sia il voto sia il numero di recensioni: −10, ma SOLO se fonte_dati è "Google"; con
+    "OpenStreetMap" voti e recensioni non esistono per nessuna struttura: nessuna penalità e non citarlo nei motivi;
 - in tutti i casi: proprietario che sembra privato (nome semplice, un solo alloggio): +5; segni di gestione
   professionale (nome aziendale, "managed by", molti portali, sito di un'agenzia): −15;
 - motivi: una riga ciascuno, che inizia con + o −, con il fatto concreto (es. "+ pulizia criticata in 2

@@ -49,6 +49,7 @@ def analysis_payload(
             "voto": google.get("voto"),
             "numero_recensioni": google.get("recensioni"),
         },
+        "fonte_dati": "OpenStreetMap" if (prop.google_place_id or "").startswith("osm:") else "Google",
         "recensioni_google_lette": reviews,
         "testi_recensioni_disponibili": bool(reviews) or bool(pasted_text and pasted_kind == "recensioni"),
         "nota": "Google fornisce al massimo 5 recensioni, scelte da Google, e spesso nessun testo. "

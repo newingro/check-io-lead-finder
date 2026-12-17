@@ -47,6 +47,7 @@ TEST_QUERY = "prova recensioni"  # prova da una richiesta (all'avvio o con /veri
 DETAILS_WINDOW = 5  # se nelle ultime 5 letture nessuna ha portato recensioni, non si legge più
 FAIR_WINDOW = timedelta(days=7)  # le schede si dividono in parti uguali su questo periodo
 UNSENT_AFTER = timedelta(minutes=15)  # scheda assegnata ma non arrivata dopo 15 minuti: torna in coda
+FILL_MARGIN = 10  # se sopra il punteggio minimo non bastano, si completano le schede fino a 10 punti sotto
 CONTINUE_NOTE = "Tempo del controllo finito: il giro continua da solo al prossimo controllo (entro 5 minuti)."
 
 
@@ -88,6 +89,7 @@ class RoundReport:
     google_day_limit: int = 0
     google_blocked: bool = False
     source: str = "Google"  # fonte delle ricerche: Google o OpenStreetMap
+    below_min: int = 0  # schede sotto il punteggio minimo, per arrivare al numero di schede del giro
     unfinished: bool = False  # fermato dal tempo massimo: continua al controllo dopo
     notes: list[str] = field(default_factory=list)
 
@@ -168,6 +170,8 @@ def format_report(r: RoundReport, timezone: ZoneInfo) -> str:
         )
     lines.append(f"🧠 Analizzate {r.analyzed} · scartate {r.discarded}" + (f" · errori {r.ai_errors}" if r.ai_errors else ""))
     lines.append(f"📨 Schede inviate {r.proposed}" + (f" · in attesa di qualcuno di turno {r.waiting}" if r.waiting else ""))
+    if r.below_min:
+        lines.append(f"   di cui {r.below_min} sotto il punteggio minimo (al massimo {FILL_MARGIN} punti sotto), per completare il giro")
     if r.emails_queued:
         lines.append(f"✉️ Email pronte da inviare dal gestionale: {r.emails_queued}")
     lines.append(f"💶 Spesa del giro: ricerche {euro(r.search_cost)} · AI {euro(r.ai_cost)}")
@@ -593,7 +597,8 @@ class RoundService:
         released = await self.repo.release_unsent_cards(now - UNSENT_AFTER)
         if released:
             report.notes.append(f"{released} schede assegnate ma mai arrivate su Telegram: rimesse in coda.")
-        candidates = [p for p in await self.repo.proposal_candidates(min_score, limit * 10) if contactable(p, mode)]
+        floor = max(0, min_score - FILL_MARGIN)  # ordinate per punteggio: prima sempre quelle sopra la soglia
+        candidates = [p for p in await self.repo.proposal_candidates(floor, limit * 10) if contactable(p, mode)]
         if not candidates:
             return
         members = await self.eligible_members(now)
@@ -650,6 +655,8 @@ class RoundService:
                 report.notes.append(f"Scheda non consegnata a {member.name} su Telegram: riprovo al prossimo giro.")
                 continue
             await self.repo.update_property(prop.id, telegram_chat_id=sent[0], telegram_message_id=sent[1])
+            if (prop.score or 0) < min_score:
+                report.below_min += 1
             count, _ = recent.get(member.id, (0, oldest))
             recent[member.id] = (count + 1, now)
             report.proposed += 1
